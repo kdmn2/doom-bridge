@@ -1,0 +1,57 @@
+# doom-bridge
+
+Small companion app for the Steam Deck. It pulls the collections you choose from a
+[Doom WAD Manager](../doom-wad-manager) server and registers each map as a
+DoomRunnerPlus preset, so [couch-doom](https://github.com/KrisEnigma/couch-doom) lists
+it. Nothing in couch-doom, DoomRunnerPlus or the server is modified.
+
+```
+Doom WAD Manager  --/api/v1 (read-only)-->  doom-bridge  --writes-->  options.json  -->  couch-doom
+                                                  |                    descriptions.json
+                                                  +--downloads--> ~/Games/doom-bridge/releases/<id>/
+```
+
+## Use
+
+```bash
+go build -o doom-bridge ./cmd/doom-bridge
+./doom-bridge          # opens a local page (http://127.0.0.1:8765): pick collections, press Download / Sync
+./doom-bridge sync     # headless: re-sync the collections chosen last time
+```
+
+First run: open **Settings** on the page and enter the server URL and the read-only API
+token. Close DoomRunnerPlus before syncing; it rewrites `options.json` from memory when it exits,
+so doom-bridge refuses to run while it is open.
+
+Settings live in `~/.config/doom-bridge/config.json` (mode 0600, holds the token); sync
+state in `~/.local/share/doom-bridge/state.json`.
+
+## What a sync does
+
+1. Reads the chosen collections and each package's latest release (the one an admin selected
+   on the server; packages without one are skipped with a warning).
+2. Fetches the release manifest and downloads every file in the server's load order into
+   `<library>/releases/<releaseId>/`. Files resume, and are checked for size and SHA-256 before
+   they appear under their final name.
+3. Finds the commercial IWAD the release needs by SHA-256 among DoomRunnerPlus's own IWADs
+   (it is never downloaded). Redistributable IWADs are downloaded.
+4. Replaces only the presets under the `--- Doom Bridge ---` separator in `options.json`
+   (unknown keys elsewhere in the file are preserved; the three newest backups are kept as
+   `options.json.bridge-*.bak`). A package that fails transiently keeps its previous preset.
+5. Writes title, author and description for each map into couch-doom's `descriptions.json`
+   (other entries in that file are left alone).
+
+Unticking a collection removes its presets on the next sync; downloaded files are removed only
+if you tick "also delete downloaded files".
+
+## Layout
+
+`internal/dwm` API client, `internal/fetch` verified downloads, `internal/runner` options.json
+editing, `internal/couchdoom` descriptions.json, `internal/syncer` the orchestration,
+`internal/ui` the local page. Tests use a fake server: `go test ./...`.
+
+## Not yet verified
+
+- Against a real DoomRunnerPlus `options.json` and couch-doom on a Deck (formats were taken from
+  DoomRunnerPlus 2.0.8 source and couch-doom's reader).
+- couch-doom's `state/` location for a packaged Linux build (set it in Settings).

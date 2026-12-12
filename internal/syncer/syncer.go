@@ -1,0 +1,320 @@
+// Package syncer turns selected collections into downloaded files plus DoomRunnerPlus presets.
+package syncer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"doom-bridge/internal/config"
+	"doom-bridge/internal/couchdoom"
+	"doom-bridge/internal/dwm"
+	"doom-bridge/internal/fetch"
+	"doom-bridge/internal/fsutil"
+	"doom-bridge/internal/runner"
+	"doom-bridge/internal/state"
+)
+
+// Deps are the pieces a sync needs; tests replace the function fields.
+type Deps struct {
+	Cfg         *config.Config
+	Client      *dwm.Client
+	State       *state.State
+	Log         func(string)
+	Progress    func(delta int64) // bytes downloaded since the last call
+	Total       func(total int64) // total bytes the sync will fetch at most
+	IsRunning   func() bool       // DoomRunner process check
+	DeleteFiles bool              // remove library files of packages no longer wanted
+}
+
+type Result struct {
+	Synced   int
+	Skipped  int
+	Warnings []string
+}
+
+type plan struct {
+	pkg      *dwm.Package
+	manifest *dwm.Manifest
+	iwadPath string
+}
+
+func (d *Deps) logf(format string, a ...any) {
+	if d.Log != nil {
+		d.Log(fmt.Sprintf(format, a...))
+	}
+}
+
+// Sync makes the Deck match the selected collections.
+func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
+	if d.Cfg.ServerURL == "" || d.Cfg.Token == "" {
+		return nil, errors.New("server URL and token are not set")
+	}
+	if d.Cfg.OptionsPath == "" || !fsutil.Exists(d.Cfg.OptionsPath) {
+		return nil, fmt.Errorf("DoomRunnerPlus options.json not found (%q); set it in settings", d.Cfg.OptionsPath)
+	}
+	isRunning := d.IsRunning
+	if isRunning == nil {
+		isRunning = runner.IsRunning
+	}
+	if isRunning() {
+		return nil, errors.New("DoomRunner is running: close it first, it would overwrite the presets on exit")
+	}
+	doc, err := runner.Load(d.Cfg.OptionsPath)
+	if err != nil {
+		return nil, err
+	}
+	engine := doc.DefaultEngineID()
+	if engine == "" {
+		return nil, errors.New("no engine is configured in DoomRunnerPlus; add one there first")
+	}
+
+	d.logf("Reading collections from the server")
+	cols, err := d.Client.Collections(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]dwm.Collection{}
+	for _, c := range cols {
+		byID[c.CollectionID] = c
+	}
+	res := &Result{}
+	warn := func(format string, a ...any) {
+		msg := fmt.Sprintf(format, a...)
+		res.Warnings = append(res.Warnings, msg)
+		d.logf("Warning: %s", msg)
+	}
+	var pkgIDs []string
+	seen := map[string]bool{}
+	for _, id := range selected {
+		c, ok := byID[id]
+		if !ok {
+			warn("collection %s no longer exists on the server", id)
+			continue
+		}
+		for _, p := range c.PackageIDs {
+			if !seen[p] {
+				seen[p] = true
+				pkgIDs = append(pkgIDs, p)
+			}
+		}
+	}
+
+	iwads := newIwadIndex(doc)
+
+	// Phase 1: resolve everything that needs only metadata.
+	plans := map[string]*plan{}
+	var total int64
+	counted := map[string]bool{}
+	for _, id := range pkgIDs {
+		pl, err := resolve(ctx, d, doc, iwads, id)
+		if err != nil {
+			warn("%v", err)
+			continue
+		}
+		plans[id] = pl
+		for _, e := range pl.manifest.LoadOrder {
+			if !counted[e.FileID] {
+				counted[e.FileID] = true
+				total += e.Size
+			}
+		}
+	}
+	if d.Total != nil {
+		d.Total(total)
+	}
+
+	// Phase 2: download and build presets.
+	newPkgs := map[string]state.Package{}
+	var presets []map[string]any
+	names := map[string]bool{}
+	for _, id := range pkgIDs {
+		prior, hadPrior := d.State.Packages[id]
+		pl := plans[id]
+		if pl == nil {
+			if hadPrior { // transient failure: keep what worked before
+				newPkgs[id] = prior
+				presets = append(presets, prior.Preset)
+				names[fmt.Sprint(prior.Preset["name"])] = true
+			}
+			res.Skipped++
+			continue
+		}
+		d.logf("Syncing %s", pl.pkg.Title)
+		sp, err := install(ctx, d, doc, engine, pl, names)
+		if err != nil {
+			warn("%s: %v", pl.pkg.Title, err)
+			if hadPrior {
+				newPkgs[id] = prior
+				presets = append(presets, prior.Preset)
+				names[fmt.Sprint(prior.Preset["name"])] = true
+			}
+			res.Skipped++
+			continue
+		}
+		newPkgs[id] = sp
+		presets = append(presets, sp.Preset)
+		res.Synced++
+	}
+	if ctx.Err() != nil {
+		return res, ctx.Err()
+	}
+
+	// Phase 3: write the launcher and couch-doom files.
+	doc.ReplaceBlock(d.Cfg.Section, presets)
+	if err := doc.Save(); err != nil {
+		return res, fmt.Errorf("writing options.json: %w", err)
+	}
+	d.logf("Updated %d preset(s) under %q", len(presets), d.Cfg.Section)
+
+	var oldKeys []string
+	set := map[string]couchdoom.Entry{}
+	for _, p := range d.State.Packages {
+		if p.DescKey != "" {
+			oldKeys = append(oldKeys, p.DescKey)
+		}
+	}
+	for id, sp := range newPkgs {
+		if sp.DescKey == "" {
+			continue
+		}
+		if pl := plans[id]; pl != nil {
+			set[sp.DescKey] = describe(pl.pkg)
+		}
+	}
+	if d.Cfg.CouchDoomStateDir != "" {
+		if err := couchdoom.Update(d.Cfg.CouchDoomStateDir, oldKeys, set); err != nil {
+			warn("couch-doom descriptions not updated: %v", err)
+		}
+	} else {
+		warn("couch-doom state folder is not set; descriptions skipped")
+	}
+
+	if d.DeleteFiles {
+		used := map[string]bool{}
+		for _, p := range newPkgs {
+			for _, dir := range p.Dirs {
+				used[dir] = true
+			}
+		}
+		for _, p := range d.State.Packages {
+			for _, dir := range p.Dirs {
+				if !used[dir] && strings.HasPrefix(dir, d.Cfg.LibraryDir+string(filepath.Separator)) {
+					removeDir(dir)
+					d.logf("Removed %s", dir)
+				}
+			}
+		}
+	}
+
+	d.State.Selected = selected
+	d.State.Packages = newPkgs
+	if err := d.State.Save(); err != nil {
+		return res, fmt.Errorf("saving state: %w", err)
+	}
+	return res, nil
+}
+
+func resolve(ctx context.Context, d Deps, doc *runner.Doc, iwads *iwadIndex, packageID string) (*plan, error) {
+	pkg, err := d.Client.Package(ctx, packageID)
+	if err != nil {
+		return nil, fmt.Errorf("package %s: %w", packageID, err)
+	}
+	if pkg.LatestReleaseID == nil || *pkg.LatestReleaseID == "" {
+		return nil, fmt.Errorf("%s: no release is marked as latest on the server, skipped", pkg.Title)
+	}
+	m, err := d.Client.Manifest(ctx, *pkg.LatestReleaseID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", pkg.Title, err)
+	}
+	if len(m.LoadOrder) == 0 {
+		return nil, fmt.Errorf("%s: release has no files, skipped", pkg.Title)
+	}
+	pl := &plan{pkg: pkg, manifest: m}
+	switch {
+	case m.Iwad == nil:
+		pl.iwadPath = doc.DefaultIWAD()
+		if pl.iwadPath == "" {
+			return nil, fmt.Errorf("%s: release names no IWAD and DoomRunnerPlus has no default IWAD, skipped", pkg.Title)
+		}
+	case m.Iwad.FileID != "" && !m.Iwad.Commercial:
+		// downloaded in phase 2
+	default:
+		p, err := iwads.find(m.Iwad.TrustedSha256)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", pkg.Title, err)
+		}
+		if p == "" {
+			return nil, fmt.Errorf("%s needs %s, which is not among DoomRunnerPlus's IWADs", pkg.Title, m.Iwad.Title)
+		}
+		pl.iwadPath = p
+	}
+	return pl, nil
+}
+
+func install(ctx context.Context, d Deps, doc *runner.Doc, engine string, pl *plan, names map[string]bool) (state.Package, error) {
+	m := pl.manifest
+	var paths []string
+	dirs := map[string]bool{}
+	var dirList []string
+	for _, e := range m.LoadOrder {
+		dir := filepath.Join(d.Cfg.LibraryDir, "releases", fsutil.SafeName(e.ReleaseID))
+		p, err := fetch.Ensure(ctx, d.Client, fetch.File{FileID: e.FileID, Name: e.Name, Size: e.Size, Sha256: e.Sha256}, dir, d.Progress)
+		if err != nil {
+			return state.Package{}, err
+		}
+		paths = append(paths, p)
+		if !dirs[dir] {
+			dirs[dir] = true
+			dirList = append(dirList, dir)
+		}
+	}
+	iwad := pl.iwadPath
+	if iwad == "" && m.Iwad != nil && m.Iwad.FileID != "" {
+		dir := filepath.Join(d.Cfg.LibraryDir, "iwads", fsutil.SafeName(m.Iwad.GameID))
+		p, err := fetch.Ensure(ctx, d.Client, fetch.File{FileID: m.Iwad.FileID, Name: iwadName(m.Iwad), Size: m.Iwad.Size, Sha256: m.Iwad.Sha256}, dir, d.Progress)
+		if err != nil {
+			return state.Package{}, err
+		}
+		iwad = p
+		dirList = append(dirList, dir)
+	}
+	name := pl.pkg.Title
+	if names[name] {
+		name = fmt.Sprintf("%s (%s)", pl.pkg.Title, m.RootReleaseID)
+	}
+	names[name] = true
+	key := m.LoadOrder[0].Name
+	for _, e := range m.LoadOrder {
+		if e.Role == "pwad" {
+			key = e.Name
+			break
+		}
+	}
+	return state.Package{
+		ReleaseID: m.RootReleaseID,
+		Preset:    runner.NewPreset(name, engine, iwad, paths),
+		DescKey:   key,
+		Dirs:      dirList,
+	}, nil
+}
+
+func iwadName(i *dwm.Iwad) string {
+	if i.GameID != "" {
+		return fsutil.SafeName(i.GameID) + ".wad"
+	}
+	return "iwad.wad"
+}
+
+func describe(p *dwm.Package) couchdoom.Entry {
+	desc := strings.TrimSpace(p.Description)
+	if desc == "" {
+		desc = strings.TrimSpace(p.Summary)
+	}
+	if r := []rune(desc); len(r) > 2000 {
+		desc = string(r[:2000])
+	}
+	return couchdoom.Entry{Title: p.Title, Author: strings.Join(p.Authors, ", "), Description: desc}
+}

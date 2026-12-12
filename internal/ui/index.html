@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doom Bridge</title>
+<style>
+  :root { --bg:#fff; --fg:#1b1b1f; --mut:#62626b; --line:#d6d6dc; --acc:#b3261e; --acc-fg:#fff; --card:#f5f5f7; --ok:#1c7c3c; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#17171a; --fg:#ececf0; --mut:#9a9aa4; --line:#34343b; --acc:#e0554a; --acc-fg:#17171a; --card:#222227; --ok:#59c47c; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:17px/1.4 system-ui,sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:16px; }
+  h1 { font-size:1.5rem; margin:.2em 0 .6em; }
+  h2 { font-size:1.1rem; margin:1.2em 0 .5em; }
+  button { font:inherit; min-height:48px; padding:0 20px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--fg); }
+  button.primary { background:var(--acc); color:var(--acc-fg); border-color:var(--acc); font-weight:600; }
+  button:disabled { opacity:.5; }
+  label.row { display:flex; gap:14px; align-items:flex-start; padding:12px; border:1px solid var(--line); border-radius:10px; margin-bottom:8px; background:var(--card); }
+  label.row input { width:26px; height:26px; flex:none; margin-top:2px; }
+  .mut { color:var(--mut); font-size:.9rem; }
+  .bar { height:14px; border-radius:7px; background:var(--card); border:1px solid var(--line); overflow:hidden; }
+  .bar > div { height:100%; width:0; background:var(--acc); transition:width .3s; }
+  pre { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px; max-height:260px; overflow:auto; white-space:pre-wrap; font-size:.85rem; }
+  .err { color:var(--acc); font-weight:600; } .ok { color:var(--ok); font-weight:600; }
+  .toolbar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:12px 0; }
+  details { margin-top:24px; } summary { min-height:44px; display:flex; align-items:center; cursor:pointer; }
+  input[type=text], input[type=password] { width:100%; min-height:44px; font:inherit; padding:0 12px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+  .field { margin-bottom:12px; } .field span { display:block; margin-bottom:4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Doom Bridge</h1>
+  <div class="mut">Pick the collections to keep on this Deck, then sync.</div>
+
+  <h2>Collections</h2>
+  <div id="cols" class="mut">Loading…</div>
+  <div class="toolbar">
+    <button id="all">Select all</button>
+    <button id="none">Select none</button>
+    <button id="reload">Reload list</button>
+  </div>
+  <label class="mut"><input type="checkbox" id="del"> Also delete downloaded files of maps that are no longer selected</label>
+
+  <div class="toolbar">
+    <button id="sync" class="primary">Download / Sync</button>
+    <button id="cancel" hidden>Cancel</button>
+    <span id="summary" class="mut"></span>
+  </div>
+  <div class="bar" id="barwrap" hidden><div id="bar"></div></div>
+  <pre id="log" hidden></pre>
+
+  <details id="settings">
+    <summary><strong>Settings</strong></summary>
+    <div class="field"><span>Server URL</span><input type="text" id="server_url" placeholder="http://192.168.1.10:8080"></div>
+    <div class="field"><span>API token <span class="mut" id="tokhint"></span></span><input type="password" id="token" autocomplete="off"></div>
+    <div class="field"><span>Download folder</span><input type="text" id="library_dir"></div>
+    <div class="field"><span>DoomRunnerPlus options.json</span><input type="text" id="options_path"></div>
+    <div class="field"><span>couch-doom state folder</span><input type="text" id="couchdoom_state_dir"></div>
+    <button id="save">Save settings</button> <span id="saved" class="ok"></span>
+  </details>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let selected = new Set(), cols = [], timer = null;
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function fmt(n) { return n > 1e9 ? (n/1e9).toFixed(2)+' GB' : n > 1e6 ? (n/1e6).toFixed(1)+' MB' : (n/1e3|0)+' KB'; }
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function renderCols() {
+  if (!cols.length) { $('cols').innerHTML = 'No collections on the server yet.'; return; }
+  $('cols').className = '';
+  $('cols').innerHTML = cols.map(c =>
+    `<label class="row"><input type="checkbox" data-id="${esc(c.id)}" ${selected.has(c.id)?'checked':''}>
+     <span><strong>${esc(c.name)}</strong> <span class="mut">· ${c.count} map${c.count==1?'':'s'}</span>
+     ${c.description ? `<br><span class="mut">${esc(c.description)}</span>` : ''}</span></label>`).join('');
+  document.querySelectorAll('#cols input').forEach(i => i.onchange = () => { i.checked ? selected.add(i.dataset.id) : selected.delete(i.dataset.id); });
+}
+async function loadCols() {
+  $('cols').className = 'mut'; $('cols').textContent = 'Loading…';
+  try { cols = await api('/api/collections'); renderCols(); }
+  catch (e) { $('cols').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+function showJob(job) {
+  const active = job.running;
+  $('sync').disabled = active; $('cancel').hidden = !active;
+  const show = active || job.finished;
+  $('log').hidden = !show; $('barwrap').hidden = !show || !job.total;
+  if (show) { $('log').textContent = (job.log||[]).join('\n'); $('log').scrollTop = 1e9; }
+  if (job.total) $('bar').style.width = Math.min(100, job.done*100/job.total) + '%';
+  let s = '';
+  if (active) s = job.total ? `${fmt(job.done)} of ${fmt(job.total)}` : 'Working…';
+  else if (job.finished) s = job.error ? '' : `<span class="ok">Done: ${job.synced} synced, ${job.skipped} skipped</span>`;
+  $('summary').innerHTML = s + (job.error ? `<span class="err">${esc(job.error)}</span>` : '');
+}
+async function poll() {
+  try { const st = await api('/api/state'); showJob(st.job); if (!st.job.running) { clearInterval(timer); timer = null; } } catch (e) {}
+}
+function startPolling() { if (!timer) timer = setInterval(poll, 800); poll(); }
+
+$('sync').onclick = async () => {
+  try { await api('/api/sync', { selected:[...selected], delete_files:$('del').checked }); startPolling(); }
+  catch (e) { $('summary').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+$('cancel').onclick = () => api('/api/cancel', {});
+$('all').onclick = () => { cols.forEach(c => selected.add(c.id)); renderCols(); };
+$('none').onclick = () => { selected.clear(); renderCols(); };
+$('reload').onclick = loadCols;
+$('save').onclick = async () => {
+  const body = {}; for (const k of ['server_url','token','library_dir','options_path','couchdoom_state_dir']) body[k] = $(k).value;
+  try { await api('/api/config', body); $('token').value=''; $('saved').textContent='Saved'; setTimeout(()=>$('saved').textContent='',2000); loadCols(); init(false); }
+  catch (e) { $('saved').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+async function init(first) {
+  const st = await api('/api/state');
+  for (const k of ['server_url','library_dir','options_path','couchdoom_state_dir']) $(k).value = st.config[k] || '';
+  $('tokhint').textContent = st.config.token_set ? '(saved; leave blank to keep)' : '';
+  if (first) {
+    selected = new Set(st.selected || []);
+    if (!st.config.server_url || !st.config.token_set) $('settings').open = true;
+    showJob(st.job); if (st.job.running) startPolling();
+    loadCols();
+  }
+}
+init(true);
+</script>
+</body>
+</html>
