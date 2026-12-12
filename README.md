@@ -1,7 +1,7 @@
 # doom-bridge
 
 Small companion app for the Steam Deck. It pulls the collections you choose from a
-[Doom WAD Manager](../doom-wad-manager) server and registers each map as a
+[Doom WAD Manager](https://github.com/kdmn2/doom-wad-manager) server and registers each map as a
 DoomRunnerPlus preset, so [couch-doom](https://github.com/KrisEnigma/couch-doom) lists
 it. Nothing in couch-doom, DoomRunnerPlus or the server is modified.
 
@@ -14,12 +14,13 @@ Doom WAD Manager  --/api/v1 (read-only)-->  doom-bridge  --writes-->  options.js
 ## Use
 
 ```bash
-go build -o doom-bridge ./cmd/doom-bridge
-./doom-bridge          # opens a local page (http://127.0.0.1:8765): pick collections, press Download / Sync
+scripts/build-linux.sh ./cmd/doom-bridge   # needs Docker; builds dist/doom-bridge for SteamOS (glibc 2.34+)
+./doom-bridge          # opens the window (add it to Steam as a non-Steam game for Game Mode)
+./doom-bridge web      # same screen as a local web page for a desktop browser
 ./doom-bridge sync     # headless: re-sync the collections chosen last time
 ```
 
-First run: open **Settings** on the page and enter the server URL and the read-only API
+First run: open **Settings** in the window and enter the server URL and the read-only API
 token. Close DoomRunnerPlus before syncing; it rewrites `options.json` from memory when it exits,
 so doom-bridge refuses to run while it is open.
 
