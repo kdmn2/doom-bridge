@@ -1,6 +1,8 @@
 package syncer
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,6 +18,17 @@ import (
 	"doom-bridge/internal/dwm"
 	"doom-bridge/internal/state"
 )
+
+func zipOf(files map[string]string) []byte {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for n, c := range files {
+		w, _ := zw.Create(n)
+		w.Write([]byte(c))
+	}
+	zw.Close()
+	return buf.Bytes()
+}
 
 func sum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 
@@ -45,7 +58,7 @@ func (f *fake) handler(t *testing.T) http.Handler {
 	}
 	mux.HandleFunc("/api/v1/collections", auth(func(w http.ResponseWriter, r *http.Request) {
 		js(w, map[string]any{"items": []any{
-			map[string]any{"collectionId": "c1", "name": "Deck", "packageIds": []string{"p1", "p2", "p3"}},
+			map[string]any{"collectionId": "c1", "name": "Deck", "packageIds": []string{"p1", "p2", "p3", "p4"}},
 		}, "nextCursor": nil})
 	}))
 	mux.HandleFunc("/api/v1/packages/", auth(func(w http.ResponseWriter, r *http.Request) {
@@ -54,15 +67,23 @@ func (f *fake) handler(t *testing.T) http.Handler {
 			w.WriteHeader(503)
 			return
 		}
+		rels := []any{}
+		if id == "p3" { // published but never marked latest
+			rels = append(rels, map[string]any{"releaseId": "r3", "version": "1.0"})
+		}
 		js(w, map[string]any{"packageId": id, "title": "Map " + id, "authors": []string{"A", "B"},
-			"summary": "sum " + id, "description": "desc " + id, "latestReleaseId": f.latest[id]})
+			"summary": "sum " + id, "description": "desc " + id, "latestReleaseId": f.latest[id], "releases": rels})
 	}))
 	mux.HandleFunc("/api/v1/releases/", auth(func(w http.ResponseWriter, r *http.Request) {
 		rel := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/releases/"), "/manifest")
 		body := f.files["f_"+rel]
-		js(w, map[string]any{"rootReleaseId": rel,
-			"iwad": map[string]any{"gameId": "doom2", "title": "DOOM II", "commercial": true, "trustedSha256": []string{f.iwadHash}},
-			"loadOrder": []any{map[string]any{"position": 0, "releaseId": rel, "fileId": "f_" + rel, "name": rel + ".wad",
+		var iwad any = map[string]any{"gameId": "doom2", "title": "DOOM II", "commercial": true, "trustedSha256": []string{f.iwadHash}}
+		name := rel + ".wad"
+		if rel == "r2" { // a zip wrapping a WAD, with no IWAD named
+			iwad, name = nil, "r2.zip"
+		}
+		js(w, map[string]any{"rootReleaseId": rel, "iwad": iwad,
+			"loadOrder": []any{map[string]any{"position": 0, "releaseId": rel, "fileId": "f_" + rel, "name": name,
 				"role": "pwad", "size": len(body), "sha256": sum(body)}}})
 	}))
 	mux.HandleFunc("/api/v1/files/", auth(func(w http.ResponseWriter, r *http.Request) {
@@ -98,8 +119,8 @@ func setup(t *testing.T) (Deps, *fake, string) {
 
 	r1, r2 := "r1", "r2"
 	f := &fake{
-		files:    map[string][]byte{"f_r1": []byte("one-one-one"), "f_r2": []byte("two"), "f_r3": []byte("three")},
-		latest:   map[string]*string{"p1": &r1, "p2": &r2, "p3": nil},
+		files:    map[string][]byte{"f_r1": []byte("one-one-one"), "f_r2": zipOf(map[string]string{"x.wad": "WADBYTES", "x.txt": "info", "extra.wad": "e"}), "f_r3": []byte("three")},
+		latest:   map[string]*string{"p1": &r1, "p2": &r2, "p3": nil, "p4": nil},
 		failPkg:  map[string]bool{},
 		hits:     map[string]int{},
 		iwadHash: sum(iwad),
@@ -132,7 +153,7 @@ func TestSyncEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Synced != 2 || res.Skipped != 1 {
+	if res.Synced != 3 || res.Skipped != 1 {
 		t.Fatalf("synced=%d skipped=%d warnings=%v", res.Synced, res.Skipped, res.Warnings)
 	}
 	opts := readJSON(t, d.Cfg.OptionsPath)
@@ -140,7 +161,7 @@ func TestSyncEndToEnd(t *testing.T) {
 		t.Fatal("unknown key was lost")
 	}
 	presets := opts["presets"].([]any)
-	if len(presets) != 4 { // Mine, separator, 2 bridge presets
+	if len(presets) != 5 { // Mine, separator, 3 bridge presets
 		t.Fatalf("presets: %v", presets)
 	}
 	if presets[0].(map[string]any)["custom"] != true {
@@ -167,7 +188,7 @@ func TestSyncEndToEnd(t *testing.T) {
 	if f.hits["/api/v1/files/f_r1"] != before {
 		t.Fatal("verified file was downloaded again")
 	}
-	if n := len(readJSON(t, d.Cfg.OptionsPath)["presets"].([]any)); n != 4 {
+	if n := len(readJSON(t, d.Cfg.OptionsPath)["presets"].([]any)); n != 5 {
 		t.Fatalf("second sync changed preset count to %d", n)
 	}
 }
@@ -183,10 +204,10 @@ func TestTransientFailureKeepsPriorPreset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Synced != 1 {
+	if res.Synced != 2 {
 		t.Fatalf("synced=%d", res.Synced)
 	}
-	if n := len(readJSON(t, d.Cfg.OptionsPath)["presets"].([]any)); n != 4 {
+	if n := len(readJSON(t, d.Cfg.OptionsPath)["presets"].([]any)); n != 5 {
 		t.Fatalf("prior preset dropped on transient failure: %d presets", n)
 	}
 }
@@ -233,7 +254,8 @@ func TestMissingIWADSkipsPackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Synced != 0 || len(res.Warnings) == 0 {
+	// p2 names no IWAD and falls back to DOOM2.WAD; p1 and p3 name one that is not installed
+	if res.Synced != 1 || len(res.Warnings) < 2 {
 		t.Fatalf("res=%+v", res)
 	}
 }
@@ -256,5 +278,36 @@ func TestSplitLoadOrder(t *testing.T) {
 		if len(maps) != c.maps || len(mods) != c.mod || after != c.after {
 			t.Errorf("case %d: maps=%v mods=%v after=%v", i, maps, mods, after)
 		}
+	}
+}
+
+func TestZipUnpackedAndIwadFallback(t *testing.T) {
+	d, _, _ := setup(t)
+	if _, err := Sync(context.Background(), d, []string{"c1"}); err != nil {
+		t.Fatal(err)
+	}
+	presets := readJSON(t, d.Cfg.OptionsPath)["presets"].([]any)
+	var p map[string]any
+	for _, x := range presets {
+		if m := x.(map[string]any); m["name"] == "Map p2" {
+			p = m
+		}
+	}
+	if p == nil {
+		t.Fatal("preset for p2 missing")
+	}
+	wad := p["selected_mappacks"].([]any)[0].(string)
+	if filepath.Base(wad) != "x.wad" || !strings.Contains(wad, "unpacked") {
+		t.Fatalf("zip not unpacked: %s", wad)
+	}
+	if b, _ := os.ReadFile(wad); string(b) != "WADBYTES" {
+		t.Fatalf("content %q", b)
+	}
+	if !strings.HasSuffix(p["selected_IWAD"].(string), "DOOM2.WAD") {
+		t.Fatalf("IWAD fallback: %v", p["selected_IWAD"])
+	}
+	desc := readJSON(t, filepath.Join(d.Cfg.CouchDoomStateDir, "descriptions.json"))
+	if desc["x.wad"] == nil {
+		t.Fatalf("description should be keyed by the extracted wad: %v", desc)
 	}
 }

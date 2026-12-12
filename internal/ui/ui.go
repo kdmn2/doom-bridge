@@ -81,6 +81,7 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 			"server_url":          cfg.ServerURL,
 			"token_set":           cfg.Token != "",
 			"engine":              cfg.Engine,
+			"default_iwad":        cfg.DefaultIWAD,
 			"library_dir":         cfg.LibraryDir,
 			"options_path":        cfg.OptionsPath,
 			"couchdoom_state_dir": cfg.CouchDoomStateDir,
@@ -126,6 +127,7 @@ func (s *Server) postConfig(w http.ResponseWriter, r *http.Request) {
 			c.Token = strings.TrimSpace(*v)
 		}
 		set("engine", &c.Engine)
+		set("default_iwad", &c.DefaultIWAD)
 		set("library_dir", &c.LibraryDir)
 		set("options_path", &c.OptionsPath)
 		set("couchdoom_state_dir", &c.CouchDoomStateDir)

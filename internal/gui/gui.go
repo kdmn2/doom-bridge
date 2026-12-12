@@ -37,7 +37,7 @@ type field struct {
 	get    func(c ctlCfg) string
 }
 
-type ctlCfg struct{ ServerURL, Engine, LibraryDir, OptionsPath, CouchDoomStateDir string }
+type ctlCfg struct{ ServerURL, Engine, DefaultIWAD, LibraryDir, OptionsPath, CouchDoomStateDir string }
 
 type ui struct {
 	c      *ctl.Controller
@@ -94,6 +94,7 @@ func Run(c *ctl.Controller) {
 	}
 	mk("Server URL", "http://192.168.1.10:8080", func(c ctlCfg) string { return c.ServerURL })
 	mk("Engine for new presets (blank = automatic)", "uzdoom", func(c ctlCfg) string { return c.Engine })
+	mk("IWAD when a map names none (blank = DOOM2.WAD)", "DOOM2.WAD", func(c ctlCfg) string { return c.DefaultIWAD })
 	mk("Download folder", "", func(c ctlCfg) string { return c.LibraryDir })
 	mk("DoomRunnerPlus options.json", "", func(c ctlCfg) string { return c.OptionsPath })
 	mk("couch-doom state folder", "", func(c ctlCfg) string { return c.CouchDoomStateDir })
@@ -123,7 +124,7 @@ func (u *ui) dp(v float32) unit.Dp { return unit.Dp(v * u.scale) }
 
 func (u *ui) loadSettings() {
 	cfg := u.c.Config()
-	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir}
+	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir}
 	for _, f := range u.fields {
 		f.editor.SetText(f.get(cc))
 	}
@@ -240,7 +241,7 @@ func (u *ui) handle(gtx layout.Context) {
 		}
 		tok := strings.TrimSpace(u.token.Text())
 		err := u.c.Update(func(c *config.Config) {
-			c.ServerURL, c.Engine, c.LibraryDir, c.OptionsPath, c.CouchDoomStateDir = vals[0], vals[1], vals[2], vals[3], vals[4]
+			c.ServerURL, c.Engine, c.DefaultIWAD, c.LibraryDir, c.OptionsPath, c.CouchDoomStateDir = vals[0], vals[1], vals[2], vals[3], vals[4], vals[5]
 			if tok != "" {
 				c.Token = tok
 			}

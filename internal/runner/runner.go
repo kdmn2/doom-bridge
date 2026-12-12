@@ -160,6 +160,20 @@ func (d *Doc) IWADs() []IWAD {
 	return out
 }
 
+// FindIWAD returns the path of the known IWAD whose file name (or path) equals want,
+// ignoring case, or "" if there is none.
+func (d *Doc) FindIWAD(want string) string {
+	if want == "" {
+		return ""
+	}
+	for _, w := range d.IWADs() {
+		if strings.EqualFold(w.Name, want) || strings.EqualFold(w.Path, want) || strings.EqualFold(filepath.Base(w.Path), want) {
+			return w.Path
+		}
+	}
+	return ""
+}
+
 // DefaultIWAD returns the path of DoomRunnerPlus's default IWAD, if one is set and known.
 func (d *Doc) DefaultIWAD() string {
 	want := str(obj(d.root, "IWADs"), "default_iwad")

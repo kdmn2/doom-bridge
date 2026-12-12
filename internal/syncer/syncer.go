@@ -15,6 +15,7 @@ import (
 	"doom-bridge/internal/fsutil"
 	"doom-bridge/internal/runner"
 	"doom-bridge/internal/state"
+	"doom-bridge/internal/unpack"
 )
 
 // Deps are the pieces a sync needs; tests replace the function fields.
@@ -222,10 +223,18 @@ func resolve(ctx context.Context, d Deps, doc *runner.Doc, iwads *iwadIndex, pac
 	if err != nil {
 		return nil, fmt.Errorf("package %s: %w", packageID, err)
 	}
-	if pkg.LatestReleaseID == nil || *pkg.LatestReleaseID == "" {
-		return nil, fmt.Errorf("%s: no release is marked as latest on the server, skipped", pkg.Title)
+	releaseID := ""
+	switch {
+	case pkg.LatestReleaseID != nil && *pkg.LatestReleaseID != "":
+		releaseID = *pkg.LatestReleaseID
+	case len(pkg.Releases) > 0:
+		// The server never picks a "latest" itself; this client uses the newest published release.
+		releaseID = pkg.Releases[0].ReleaseID
+		d.logf("%s: no release is marked latest, using the newest published one (%s)", pkg.Title, pkg.Releases[0].Version)
+	default:
+		return nil, fmt.Errorf("%s: no published release on the server (publish one in the admin page), skipped", pkg.Title)
 	}
-	m, err := d.Client.Manifest(ctx, *pkg.LatestReleaseID)
+	m, err := d.Client.Manifest(ctx, releaseID)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", pkg.Title, err)
 	}
@@ -235,9 +244,20 @@ func resolve(ctx context.Context, d Deps, doc *runner.Doc, iwads *iwadIndex, pac
 	pl := &plan{pkg: pkg, manifest: m}
 	switch {
 	case m.Iwad == nil:
-		pl.iwadPath = doc.DefaultIWAD()
+		// The release names no IWAD (the server has no game data for it). Use the configured
+		// fallback, DoomRunnerPlus's default IWAD, then DOOM2.WAD, which most maps target.
+		pl.iwadPath = doc.FindIWAD(d.Cfg.DefaultIWAD)
 		if pl.iwadPath == "" {
-			return nil, fmt.Errorf("%s: release names no IWAD and DoomRunnerPlus has no default IWAD, skipped", pkg.Title)
+			pl.iwadPath = doc.DefaultIWAD()
+		}
+		if pl.iwadPath == "" {
+			pl.iwadPath = doc.FindIWAD("DOOM2.WAD")
+			if pl.iwadPath != "" {
+				d.logf("%s: release names no IWAD, assuming DOOM2.WAD", pkg.Title)
+			}
+		}
+		if pl.iwadPath == "" {
+			return nil, fmt.Errorf("%s: release names no IWAD and none could be assumed; set an IWAD in Settings", pkg.Title)
 		}
 	case m.Iwad.FileID != "" && !m.Iwad.Commercial:
 		// downloaded in phase 2
@@ -266,8 +286,25 @@ func install(ctx context.Context, d Deps, doc *runner.Doc, engine string, pl *pl
 		if err != nil {
 			return state.Package{}, err
 		}
-		paths = append(paths, p)
-		isMap = append(isMap, e.Role == "pwad")
+		loads := []string{p}
+		if strings.EqualFold(filepath.Ext(p), ".zip") {
+			// A zip that only wraps WADs cannot be loaded by the engine as it is.
+			files, skipped, wrapped, err := unpack.Wrapped(p, filepath.Join(dir, "unpacked"))
+			if err != nil {
+				return state.Package{}, err
+			}
+			if wrapped {
+				loads = files
+				d.logf("Unpacked %s", e.Name)
+				if len(skipped) > 0 {
+					d.logf("Not loading optional files from %s: %s", e.Name, strings.Join(skipped, ", "))
+				}
+			}
+		}
+		for _, l := range loads {
+			paths = append(paths, l)
+			isMap = append(isMap, e.Role == "pwad")
+		}
 		if !dirs[dir] {
 			dirs[dir] = true
 			dirList = append(dirList, dir)
@@ -288,10 +325,10 @@ func install(ctx context.Context, d Deps, doc *runner.Doc, engine string, pl *pl
 		name = fmt.Sprintf("%s (%s)", pl.pkg.Title, m.RootReleaseID)
 	}
 	names[name] = true
-	key := m.LoadOrder[0].Name
-	for _, e := range m.LoadOrder {
-		if e.Role == "pwad" {
-			key = e.Name
+	key := filepath.Base(paths[0]) // couch-doom matches descriptions by the loaded file's name
+	for i, p := range paths {
+		if isMap[i] {
+			key = filepath.Base(p)
 			break
 		}
 	}

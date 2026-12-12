@@ -50,6 +50,10 @@ type Package struct {
 	Summary         string   `json:"summary"`
 	Description     string   `json:"description"`
 	LatestReleaseID *string  `json:"latestReleaseId"`
+	Releases        []struct {
+		ReleaseID string `json:"releaseId"`
+		Version   string `json:"version"`
+	} `json:"releases"` // published releases, newest first
 }
 
 type Iwad struct {
