@@ -40,6 +40,7 @@ type plan struct {
 	pkg      *dwm.Package
 	manifest *dwm.Manifest
 	iwadPath string
+	release  *dwm.Release // best effort; may be nil
 }
 
 func (d *Deps) logf(format string, a ...any) {
@@ -104,6 +105,13 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 	}
 
 	iwads := newIwadIndex(doc)
+
+	// Display names for categories, tags, games and ports; only used to enrich descriptions.
+	tax, err := d.Client.Taxonomy(ctx)
+	if err != nil {
+		d.logf("Taxonomy unavailable (%v); descriptions will be plainer", err)
+		tax = &dwm.Taxonomy{}
+	}
 
 	// Phase 1: resolve everything that needs only metadata.
 	plans := map[string]*plan{}
@@ -182,7 +190,7 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 			continue
 		}
 		if pl := plans[id]; pl != nil {
-			set[sp.DescKey] = describe(pl.pkg)
+			set[sp.DescKey] = describe(pl.pkg, pl.release, tax)
 		}
 	}
 	if d.Cfg.CouchDoomStateDir != "" {
@@ -242,6 +250,9 @@ func resolve(ctx context.Context, d Deps, doc *runner.Doc, iwads *iwadIndex, pac
 		return nil, fmt.Errorf("%s: release has no files, skipped", pkg.Title)
 	}
 	pl := &plan{pkg: pkg, manifest: m}
+	if rel, err := d.Client.Release(ctx, releaseID); err == nil {
+		pl.release = rel
+	}
 	switch {
 	case m.Iwad == nil:
 		// The release names no IWAD (the server has no game data for it). Use the configured
@@ -351,15 +362,56 @@ func iwadName(i *dwm.Iwad) string {
 	return "iwad.wad"
 }
 
-func describe(p *dwm.Package) couchdoom.Entry {
+// names turns taxonomy IDs into display names, dropping unknown IDs.
+func names(ids []string, table []dwm.Named) []string {
+	byID := map[string]string{}
+	for _, n := range table {
+		byID[n.ID] = n.Name
+	}
+	var out []string
+	for _, id := range ids {
+		if n := byID[id]; n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// describe builds the text couch-doom shows for a package: a few fact lines from the catalog,
+// then the description (or summary). couch-doom shows it as plain text.
+func describe(p *dwm.Package, rel *dwm.Release, tax *dwm.Taxonomy) couchdoom.Entry {
+	var facts []string
+	if c := names(p.Categories, tax.Categories); len(c) > 0 {
+		facts = append(facts, "Category: "+strings.Join(c, ", "))
+	}
+	if t := names(p.Tags, tax.Tags); len(t) > 0 {
+		facts = append(facts, "Tags: "+strings.Join(t, ", "))
+	}
+	if g := names(p.Games, tax.Games); len(g) > 0 {
+		facts = append(facts, "For: "+strings.Join(g, ", "))
+	}
+	if po := names(p.Ports, tax.Ports); len(po) > 0 {
+		facts = append(facts, "Ports: "+strings.Join(po, ", "))
+	}
+	if rel != nil && strings.TrimSpace(rel.Version) != "" {
+		facts = append(facts, "Version: "+strings.TrimSpace(rel.Version))
+	}
 	desc := strings.TrimSpace(p.Description)
 	if desc == "" {
 		desc = strings.TrimSpace(p.Summary)
+	} else if s := strings.TrimSpace(p.Summary); s != "" && !strings.Contains(desc, s) {
+		desc = s + "\n\n" + desc
+	}
+	if rel != nil && strings.TrimSpace(rel.Notes) != "" {
+		desc += "\n\nRelease notes: " + strings.TrimSpace(rel.Notes)
+	}
+	if len(facts) > 0 {
+		desc = strings.Join(facts, "\n") + "\n\n" + desc
 	}
 	if r := []rune(desc); len(r) > 2000 {
 		desc = string(r[:2000])
 	}
-	return couchdoom.Entry{Title: p.Title, Author: strings.Join(p.Authors, ", "), Description: desc}
+	return couchdoom.Entry{Title: p.Title, Author: strings.Join(p.Authors, ", "), Description: strings.TrimSpace(desc)}
 }
 
 // splitLoadOrder places map files in the launcher's map-pack list and everything else in

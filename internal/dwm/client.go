@@ -49,6 +49,10 @@ type Package struct {
 	Authors         []string `json:"authors"`
 	Summary         string   `json:"summary"`
 	Description     string   `json:"description"`
+	Categories      []string `json:"categories"` // taxonomy IDs
+	Tags            []string `json:"tags"`       // taxonomy IDs
+	Games           []string `json:"games"`
+	Ports           []string `json:"ports"`
 	LatestReleaseID *string  `json:"latestReleaseId"`
 	Releases        []struct {
 		ReleaseID string `json:"releaseId"`
@@ -168,6 +172,43 @@ func (c *Client) Package(ctx context.Context, id string) (*Package, error) {
 		return nil, err
 	}
 	return &p, nil
+}
+
+// Named is one taxonomy entry.
+type Named struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Taxonomy maps category, tag, game and port IDs to display names.
+type Taxonomy struct {
+	Categories []Named `json:"categories"`
+	Tags       []Named `json:"tags"`
+	Games      []Named `json:"games"`
+	Ports      []Named `json:"ports"`
+}
+
+// Release is the part of a release's detail the bridge shows to the player.
+type Release struct {
+	ReleaseID string `json:"releaseId"`
+	Version   string `json:"version"`
+	Notes     string `json:"notes"`
+}
+
+func (c *Client) Taxonomy(ctx context.Context) (*Taxonomy, error) {
+	var t Taxonomy
+	if err := c.get(ctx, "/taxonomy", nil, &t); err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+func (c *Client) Release(ctx context.Context, id string) (*Release, error) {
+	var r Release
+	if err := c.get(ctx, "/releases/"+url.PathEscape(id), nil, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
 }
 
 func (c *Client) Manifest(ctx context.Context, releaseID string) (*Manifest, error) {
