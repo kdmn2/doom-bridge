@@ -1,0 +1,151 @@
+// Package ctl holds the screen-independent logic shared by the window and the web page:
+// settings, listing collections and running a sync in the background.
+package ctl
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"doom-bridge/internal/config"
+	"doom-bridge/internal/dwm"
+	"doom-bridge/internal/state"
+	"doom-bridge/internal/syncer"
+)
+
+// Job is a snapshot of the current or last sync.
+type Job struct {
+	Running  bool     `json:"running"`
+	Finished bool     `json:"finished"`
+	Log      []string `json:"log"`
+	Done     int64    `json:"done"`
+	Total    int64    `json:"total"`
+	Error    string   `json:"error,omitempty"`
+	Synced   int      `json:"synced"`
+	Skipped  int      `json:"skipped"`
+}
+
+type Controller struct {
+	CfgPath  string
+	OnChange func() // called (without locks held) when the job changes; may be nil
+
+	mu     sync.Mutex
+	cfg    config.Config
+	job    Job
+	cancel context.CancelFunc
+}
+
+func New(cfgPath string, cfg *config.Config) *Controller {
+	return &Controller{CfgPath: cfgPath, cfg: *cfg}
+}
+
+func (c *Controller) changed() {
+	if c.OnChange != nil {
+		c.OnChange()
+	}
+}
+
+// Config returns a copy of the current settings.
+func (c *Controller) Config() config.Config {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cfg
+}
+
+// Update applies fn to the settings, fills defaults and saves them.
+func (c *Controller) Update(fn func(*config.Config)) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	next := c.cfg
+	fn(&next)
+	next.ApplyDefaults()
+	if err := next.Save(c.CfgPath); err != nil {
+		return err
+	}
+	c.cfg = next
+	return nil
+}
+
+// Collections lists the server's collections.
+func (c *Controller) Collections(ctx context.Context) ([]dwm.Collection, error) {
+	cfg := c.Config()
+	if cfg.ServerURL == "" || cfg.Token == "" {
+		return nil, errors.New("set the server URL and token in Settings first")
+	}
+	return dwm.New(cfg.ServerURL, cfg.Token).Collections(ctx)
+}
+
+// Selected returns the collection IDs chosen at the last sync.
+func (c *Controller) Selected() []string {
+	st, err := state.Load(config.DataDir())
+	if err != nil {
+		return nil
+	}
+	return st.Selected
+}
+
+// Job returns a snapshot of the sync state.
+func (c *Controller) Job() Job {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	j := c.job
+	j.Log = append([]string(nil), c.job.Log...)
+	return j
+}
+
+func (c *Controller) mutate(fn func(*Job)) {
+	c.mu.Lock()
+	fn(&c.job)
+	c.mu.Unlock()
+	c.changed()
+}
+
+// Cancel stops a running sync.
+func (c *Controller) Cancel() {
+	c.mu.Lock()
+	if c.cancel != nil {
+		c.cancel()
+	}
+	c.mu.Unlock()
+}
+
+// Start begins a sync in the background; it fails if one is already running.
+func (c *Controller) Start(selected []string, deleteFiles bool) error {
+	c.mu.Lock()
+	if c.job.Running {
+		c.mu.Unlock()
+		return errors.New("a sync is already running")
+	}
+	st, err := state.Load(config.DataDir())
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	cfg := c.cfg
+	ctx, cancel := context.WithCancel(context.Background())
+	c.cancel = cancel
+	c.job = Job{Running: true}
+	c.mu.Unlock()
+	c.changed()
+
+	go func() {
+		defer cancel()
+		deps := syncer.Deps{
+			Cfg: &cfg, Client: dwm.New(cfg.ServerURL, cfg.Token), State: st, DeleteFiles: deleteFiles,
+			Log:      func(m string) { c.mutate(func(j *Job) { j.Log = append(j.Log, m) }) },
+			Progress: func(n int64) { c.mutate(func(j *Job) { j.Done += n }) },
+			Total:    func(n int64) { c.mutate(func(j *Job) { j.Total = n }) },
+		}
+		res, err := syncer.Sync(ctx, deps, selected)
+		c.mutate(func(j *Job) {
+			j.Running, j.Finished = false, true
+			if res != nil {
+				j.Synced, j.Skipped = res.Synced, res.Skipped
+			}
+			if err != nil {
+				j.Error = err.Error()
+			}
+		})
+	}()
+	return nil
+}

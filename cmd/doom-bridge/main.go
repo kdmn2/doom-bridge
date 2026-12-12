@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"doom-bridge/internal/config"
+	"doom-bridge/internal/ctl"
 	"doom-bridge/internal/dwm"
+	"doom-bridge/internal/gui"
 	"doom-bridge/internal/state"
 	"doom-bridge/internal/syncer"
 	"doom-bridge/internal/ui"
@@ -24,9 +26,9 @@ import (
 
 func main() {
 	cfgPath := flag.String("config", config.DefaultPath(), "path of the config file")
-	noOpen := flag.Bool("no-open", false, "do not open the browser")
+	noOpen := flag.Bool("no-open", false, "with the web command: do not open the browser")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: doom-bridge [flags] [sync]\n\n  (no command)  start the local web page\n  sync          headless: sync the collections chosen last time\n\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: doom-bridge [flags] [web|sync]\n\n  (no command)  open the window (use this in Game Mode)\n  web           serve the same screen as a local web page for a desktop browser\n  sync          headless: sync the collections chosen last time\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -37,11 +39,15 @@ func main() {
 	if flag.Arg(0) == "sync" {
 		os.Exit(headless(cfg))
 	}
-	if flag.NArg() > 0 {
+	if flag.NArg() == 0 {
+		gui.Run(ctl.New(*cfgPath, cfg))
+		return
+	}
+	if flag.Arg(0) != "web" || flag.NArg() > 1 {
 		flag.Usage()
 		os.Exit(2)
 	}
-	srv := &ui.Server{CfgPath: *cfgPath, Cfg: cfg}
+	srv := &ui.Server{Ctl: ctl.New(*cfgPath, cfg)}
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		log.Fatalf("listen on %s: %v", cfg.Listen, err)

@@ -2,43 +2,23 @@
 package ui
 
 import (
-	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 
 	"doom-bridge/internal/config"
-	"doom-bridge/internal/dwm"
-	"doom-bridge/internal/state"
-	"doom-bridge/internal/syncer"
+	"doom-bridge/internal/ctl"
 )
 
 //go:embed index.html
 var indexHTML []byte
 
+// Server is the web page, a thin layer over the shared controller.
 type Server struct {
-	CfgPath string
-	Cfg     *config.Config
-
-	mu     sync.Mutex
-	job    jobState
-	cancel context.CancelFunc
-}
-
-type jobState struct {
-	Running  bool     `json:"running"`
-	Finished bool     `json:"finished"`
-	Log      []string `json:"log"`
-	Done     int64    `json:"done"`
-	Total    int64    `json:"total"`
-	Error    string   `json:"error,omitempty"`
-	Synced   int      `json:"synced"`
-	Skipped  int      `json:"skipped"`
+	Ctl *ctl.Controller
 }
 
 func (s *Server) Handler() http.Handler {
@@ -95,43 +75,23 @@ func fail(w http.ResponseWriter, status int, err error) {
 }
 
 func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, _ := state.Load(config.DataDir())
-	var sel []string
-	if st != nil {
-		sel = st.Selected
-	}
+	cfg := s.Ctl.Config()
 	writeJSON(w, 200, map[string]any{
 		"config": map[string]any{
-			"server_url":          s.Cfg.ServerURL,
-			"token_set":           s.Cfg.Token != "",
-			"engine":              s.Cfg.Engine,
-			"library_dir":         s.Cfg.LibraryDir,
-			"options_path":        s.Cfg.OptionsPath,
-			"couchdoom_state_dir": s.Cfg.CouchDoomStateDir,
+			"server_url":          cfg.ServerURL,
+			"token_set":           cfg.Token != "",
+			"engine":              cfg.Engine,
+			"library_dir":         cfg.LibraryDir,
+			"options_path":        cfg.OptionsPath,
+			"couchdoom_state_dir": cfg.CouchDoomStateDir,
 		},
-		"selected": sel,
-		"job":      s.job,
+		"selected": s.Ctl.Selected(),
+		"job":      s.Ctl.Job(),
 	})
 }
 
-func (s *Server) client() (*dwm.Client, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.Cfg.ServerURL == "" || s.Cfg.Token == "" {
-		return nil, errors.New("set the server URL and token in Settings first")
-	}
-	return dwm.New(s.Cfg.ServerURL, s.Cfg.Token), nil
-}
-
 func (s *Server) getCollections(w http.ResponseWriter, r *http.Request) {
-	c, err := s.client()
-	if err != nil {
-		fail(w, http.StatusBadRequest, err)
-		return
-	}
-	cols, err := c.Collections(r.Context())
+	cols, err := s.Ctl.Collections(r.Context())
 	if err != nil {
 		fail(w, http.StatusBadGateway, err)
 		return
@@ -155,23 +115,22 @@ func (s *Server) postConfig(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	set := func(key string, dst *string) {
-		if v := raw[key]; v != nil {
-			*dst = strings.TrimSpace(*v)
+	err := s.Ctl.Update(func(c *config.Config) {
+		set := func(key string, dst *string) {
+			if v := raw[key]; v != nil {
+				*dst = strings.TrimSpace(*v)
+			}
 		}
-	}
-	set("server_url", &s.Cfg.ServerURL)
-	if v := raw["token"]; v != nil && strings.TrimSpace(*v) != "" { // empty keeps the saved token
-		s.Cfg.Token = strings.TrimSpace(*v)
-	}
-	set("engine", &s.Cfg.Engine)
-	set("library_dir", &s.Cfg.LibraryDir)
-	set("options_path", &s.Cfg.OptionsPath)
-	set("couchdoom_state_dir", &s.Cfg.CouchDoomStateDir)
-	s.Cfg.ApplyDefaults()
-	if err := s.Cfg.Save(s.CfgPath); err != nil {
+		set("server_url", &c.ServerURL)
+		if v := raw["token"]; v != nil && strings.TrimSpace(*v) != "" { // empty keeps the saved token
+			c.Token = strings.TrimSpace(*v)
+		}
+		set("engine", &c.Engine)
+		set("library_dir", &c.LibraryDir)
+		set("options_path", &c.OptionsPath)
+		set("couchdoom_state_dir", &c.CouchDoomStateDir)
+	})
+	if err != nil {
 		fail(w, 500, err)
 		return
 	}
@@ -187,7 +146,7 @@ func (s *Server) postSync(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
-	if err := s.Start(in.Selected, in.DeleteFiles); err != nil {
+	if err := s.Ctl.Start(in.Selected, in.DeleteFiles); err != nil {
 		fail(w, http.StatusConflict, err)
 		return
 	}
@@ -195,69 +154,6 @@ func (s *Server) postSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) postCancel(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	if s.cancel != nil {
-		s.cancel()
-	}
-	s.mu.Unlock()
+	s.Ctl.Cancel()
 	writeJSON(w, 200, map[string]bool{"ok": true})
-}
-
-// Start begins a sync in the background; it fails if one is already running.
-func (s *Server) Start(selected []string, deleteFiles bool) error {
-	s.mu.Lock()
-	if s.job.Running {
-		s.mu.Unlock()
-		return errors.New("a sync is already running")
-	}
-	st, err := state.Load(config.DataDir())
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	cfgCopy := *s.Cfg
-	ctx, cancel := context.WithCancel(context.Background())
-	s.cancel = cancel
-	s.job = jobState{Running: true}
-	s.mu.Unlock()
-
-	go func() {
-		defer cancel()
-		deps := syncer.Deps{
-			Cfg: &cfgCopy, Client: dwm.New(cfgCopy.ServerURL, cfgCopy.Token), State: st, DeleteFiles: deleteFiles,
-			Log: func(m string) {
-				s.mu.Lock()
-				s.job.Log = append(s.job.Log, m)
-				s.mu.Unlock()
-			},
-			Progress: func(n int64) {
-				s.mu.Lock()
-				s.job.Done += n
-				s.mu.Unlock()
-			},
-			Total: func(n int64) {
-				s.mu.Lock()
-				s.job.Total = n
-				s.mu.Unlock()
-			},
-		}
-		res, err := syncer.Sync(ctx, deps, selected)
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.job.Running, s.job.Finished = false, true
-		if res != nil {
-			s.job.Synced, s.job.Skipped = res.Synced, res.Skipped
-		}
-		if err != nil {
-			s.job.Error = err.Error()
-		}
-	}()
-	return nil
-}
-
-// Snapshot returns a copy of the current job state.
-func (s *Server) Snapshot() jobState {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.job
 }
