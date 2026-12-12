@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -67,15 +68,20 @@ func (d *Doc) Engines() []Engine {
 	return out
 }
 
-// PickEngine chooses the engine for new presets: the one named by preferred (id or name),
-// else DoomRunnerPlus's default engine, else the first ZDoom-family engine (it runs the
-// widest range of mods), else the first engine. It returns "" when none is configured.
-func (d *Doc) PickEngine(preferred string) string {
+var portName = regexp.MustCompile(`(?i)(uz|gz|vk|lz|z)do+m`)
+
+// PickEngine chooses the engine for new presets.
+//
+// A configured preferred engine (id or name) must exist: if it does not, an error lists
+// the engines that do, instead of silently launching something else. With no preference it
+// takes DoomRunnerPlus's default engine, then a ZDoom-family engine that looks like a Doom
+// port (uzdoom, gzdoom, ...), then any ZDoom-family engine, then the first engine.
+func (d *Doc) PickEngine(preferred string) (string, error) {
 	engines := d.Engines()
+	if len(engines) == 0 {
+		return "", errors.New("no engine is configured in DoomRunnerPlus; add one there first")
+	}
 	find := func(want string) string {
-		if want == "" {
-			return ""
-		}
 		for _, e := range engines {
 			if strings.EqualFold(e.ID, want) || strings.EqualFold(e.Name, want) {
 				return e.ID
@@ -83,21 +89,32 @@ func (d *Doc) PickEngine(preferred string) string {
 		}
 		return ""
 	}
-	if id := find(preferred); id != "" {
-		return id
+	if preferred != "" {
+		if id := find(preferred); id != "" {
+			return id, nil
+		}
+		var names []string
+		for _, e := range engines {
+			names = append(names, e.Name)
+		}
+		return "", fmt.Errorf("engine %q is not in DoomRunnerPlus (available: %s); fix it in Settings", preferred, strings.Join(names, ", "))
 	}
-	if id := find(str(obj(d.root, "engines"), "default_engine")); id != "" {
-		return id
+	if want := str(obj(d.root, "engines"), "default_engine"); want != "" {
+		if id := find(want); id != "" {
+			return id, nil
+		}
+	}
+	for _, e := range engines {
+		if strings.EqualFold(e.Family, "ZDoom") && (portName.MatchString(e.Name) || portName.MatchString(filepath.Base(e.Path))) {
+			return e.ID, nil
+		}
 	}
 	for _, e := range engines {
 		if strings.EqualFold(e.Family, "ZDoom") {
-			return e.ID
+			return e.ID, nil
 		}
 	}
-	if len(engines) > 0 {
-		return engines[0].ID
-	}
-	return ""
+	return engines[0].ID, nil
 }
 
 // InheritDefaults copies the gamescope settings from the first preset outside the managed

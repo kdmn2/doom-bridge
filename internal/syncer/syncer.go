@@ -67,9 +67,9 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	engine := doc.PickEngine(d.Cfg.Engine)
-	if engine == "" {
-		return nil, errors.New("no engine is configured in DoomRunnerPlus; add one there first")
+	engine, err := doc.PickEngine(d.Cfg.Engine)
+	if err != nil {
+		return nil, err
 	}
 
 	d.logf("Reading collections from the server")

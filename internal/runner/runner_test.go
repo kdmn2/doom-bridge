@@ -28,10 +28,10 @@ func loadFixture(t *testing.T) *Doc {
 
 func TestDeckOptionsFile(t *testing.T) {
 	doc := loadFixture(t)
-	if id := doc.PickEngine(""); id != "9517432F" { // default_engine empty: first ZDoom-family engine, not dsda-doom
+	if id, _ := doc.PickEngine(""); id != "9517432F" { // default_engine empty: the ZDoom-family port, not dsda-doom
 		t.Fatalf("engine %q", id)
 	}
-	if id := doc.PickEngine("Nugget-Doom"); id != "23C4D70C" {
+	if id, _ := doc.PickEngine("Nugget-Doom"); id != "23C4D70C" {
 		t.Fatalf("named engine %q", id)
 	}
 	if n := len(doc.IWADs()); n != 1 { // folder scan keeps only game files
@@ -88,5 +88,26 @@ func TestFillStoragePerPreset(t *testing.T) {
 	}
 	if g, _ := pr["gameplay_options"].(map[string]any); g == nil || g["turbo"].(json.Number).String() != "7" {
 		t.Fatalf("gameplay block not copied: %v", pr["gameplay_options"])
+	}
+}
+
+func TestEnginePickIgnoresBrowserAndRejectsUnknownName(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "o.json")
+	os.WriteFile(p, []byte(`{"engines":{"default_engine":"","engine_list":[
+	  {"id":"A","name":"helium","path":"/x/helium.appimage","family":"ZDoom"},
+	  {"id":"B","name":"nugget","path":"/x/nugget","family":"MBF"},
+	  {"id":"C","name":"uzdooom","path":"/x/uzdoom","family":"ZDoom"}]}}`), 0o644)
+	doc, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := doc.PickEngine(""); err != nil || id != "C" {
+		t.Fatalf("auto pick %q %v (must not choose the browser)", id, err)
+	}
+	if _, err := doc.PickEngine("uzdoom"); err == nil || !strings.Contains(err.Error(), "uzdooom") {
+		t.Fatalf("unknown name must fail and list engines: %v", err)
+	}
+	if id, _ := doc.PickEngine("c"); id != "C" {
+		t.Fatalf("by id: %q", id)
 	}
 }
