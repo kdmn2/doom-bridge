@@ -150,7 +150,7 @@ func TestSyncEndToEnd(t *testing.T) {
 	if p["name"] != "Map p1" || p["selected_engine"] != "e1" || !strings.HasSuffix(p["selected_IWAD"].(string), "DOOM2.WAD") {
 		t.Fatalf("bad preset: %v", p)
 	}
-	mod := p["mods"].([]any)[0].(map[string]any)["path"].(string)
+	mod := p["selected_mappacks"].([]any)[0].(string)
 	if b, _ := os.ReadFile(mod); string(b) != "one-one-one" {
 		t.Fatalf("file content %q", b)
 	}
@@ -235,5 +235,26 @@ func TestMissingIWADSkipsPackage(t *testing.T) {
 	}
 	if res.Synced != 0 || len(res.Warnings) == 0 {
 		t.Fatalf("res=%+v", res)
+	}
+}
+
+func TestSplitLoadOrder(t *testing.T) {
+	p := []string{"a", "b", "c"}
+	cases := []struct {
+		isMap     []bool
+		maps, mod int
+		after     bool
+	}{
+		{[]bool{true, true, true}, 3, 0, false},
+		{[]bool{false, false, false}, 0, 3, false},
+		{[]bool{true, false, false}, 1, 2, false},
+		{[]bool{false, false, true}, 1, 2, true},
+		{[]bool{true, false, true}, 0, 3, false}, // interleaved: all in mods, order kept
+	}
+	for i, c := range cases {
+		maps, mods, after := splitLoadOrder(p, c.isMap)
+		if len(maps) != c.maps || len(mods) != c.mod || after != c.after {
+			t.Errorf("case %d: maps=%v mods=%v after=%v", i, maps, mods, after)
+		}
 	}
 }

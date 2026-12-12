@@ -54,6 +54,7 @@
     <summary><strong>Settings</strong></summary>
     <div class="field"><span>Server URL</span><input type="text" id="server_url" placeholder="http://192.168.1.10:8080"></div>
     <div class="field"><span>API token <span class="mut" id="tokhint"></span></span><input type="password" id="token" autocomplete="off"></div>
+    <div class="field"><span>Engine for new presets <span class="mut">(name as in DoomRunnerPlus; blank = automatic, prefers a ZDoom-family engine)</span></span><input type="text" id="engine" placeholder="uzdoom"></div>
     <div class="field"><span>Download folder</span><input type="text" id="library_dir"></div>
     <div class="field"><span>DoomRunnerPlus options.json</span><input type="text" id="options_path"></div>
     <div class="field"><span>couch-doom state folder</span><input type="text" id="couchdoom_state_dir"></div>
@@ -114,13 +115,13 @@ $('all').onclick = () => { cols.forEach(c => selected.add(c.id)); renderCols(); 
 $('none').onclick = () => { selected.clear(); renderCols(); };
 $('reload').onclick = loadCols;
 $('save').onclick = async () => {
-  const body = {}; for (const k of ['server_url','token','library_dir','options_path','couchdoom_state_dir']) body[k] = $(k).value;
+  const body = {}; for (const k of ['server_url','token','engine','library_dir','options_path','couchdoom_state_dir']) body[k] = $(k).value;
   try { await api('/api/config', body); $('token').value=''; $('saved').textContent='Saved'; setTimeout(()=>$('saved').textContent='',2000); loadCols(); init(false); }
   catch (e) { $('saved').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 };
 async function init(first) {
   const st = await api('/api/state');
-  for (const k of ['server_url','library_dir','options_path','couchdoom_state_dir']) $(k).value = st.config[k] || '';
+  for (const k of ['server_url','engine','library_dir','options_path','couchdoom_state_dir']) $(k).value = st.config[k] || '';
   $('tokhint').textContent = st.config.token_set ? '(saved; leave blank to keep)' : '';
   if (first) {
     selected = new Set(st.selected || []);

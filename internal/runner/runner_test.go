@@ -1,0 +1,92 @@
+package runner
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func loadFixture(t *testing.T) *Doc {
+	t.Helper()
+	data, err := os.ReadFile("testdata/options.json") // a real DoomRunnerPlus 2.0.5 file from a Steam Deck
+	if err != nil {
+		t.Fatal(err)
+	}
+	iwadDir := t.TempDir()
+	os.WriteFile(filepath.Join(iwadDir, "DOOM2.WAD"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(iwadDir, "notes.txt"), []byte("x"), 0o644)
+	p := filepath.Join(t.TempDir(), "options.json")
+	os.WriteFile(p, []byte(strings.ReplaceAll(string(data), "/home/deck/Documents/doom/iwad", iwadDir)), 0o644)
+	doc, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func TestDeckOptionsFile(t *testing.T) {
+	doc := loadFixture(t)
+	if id := doc.PickEngine(""); id != "9517432F" { // default_engine empty: first ZDoom-family engine, not dsda-doom
+		t.Fatalf("engine %q", id)
+	}
+	if id := doc.PickEngine("Nugget-Doom"); id != "23C4D70C" {
+		t.Fatalf("named engine %q", id)
+	}
+	if n := len(doc.IWADs()); n != 1 { // folder scan keeps only game files
+		t.Fatalf("iwads %d", n)
+	}
+	p := NewPreset("X", "9517432F", "/i/DOOM2.WAD", []string{"/m/x.wad"}, []string{"/m/y.deh"}, false)
+	doc.FillStorage(p)
+	doc.InheritDefaults("Doom Bridge", p)
+	if p["compatibility_options"] != nil || p["gameplay_options"] != nil {
+		t.Fatal("options are global in this file and must not be written per preset")
+	}
+	if p["use_gamescope"] != true {
+		t.Fatal("gamescope setting not inherited from the user's presets")
+	}
+	doc.ReplaceBlock("Doom Bridge", []map[string]any{p})
+	if err := doc.Save(); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(doc.Path)
+	for _, want := range []string{`"port": 5029`, `"cacowards_expanded_nodes"`, `"ui_scale": 1.5`, `"selected_config": "dotb.cfg"`} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("lost %s", want)
+		}
+	}
+	var out struct{ Presets []map[string]any }
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Presets) != 4 || out.Presets[2]["separator"] != true || out.Presets[3]["name"] != "X" {
+		t.Fatalf("presets: %v", out.Presets)
+	}
+	if out.Presets[0]["name"] != "Default" || out.Presets[1]["name"] != "Default - clone" {
+		t.Fatal("user presets reordered")
+	}
+	doc.ReplaceBlock("Doom Bridge", nil)
+	if names := doc.BlockNames("Doom Bridge"); len(names) != 0 {
+		t.Fatalf("block not emptied: %v", names)
+	}
+}
+
+func TestFillStoragePerPreset(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "o.json")
+	os.WriteFile(p, []byte(`{"options_storage":{"compat_opts":2,"gameplay_opts":2},
+	  "presets":[{"name":"A","gameplay_options":{"turbo":7}}]}`), 0o644)
+	doc, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := NewPreset("X", "e", "", nil, nil, false)
+	doc.FillStorage(pr)
+	if pr["compatibility_options"] == nil {
+		t.Fatal("compat default missing")
+	}
+	if g, _ := pr["gameplay_options"].(map[string]any); g == nil || g["turbo"].(json.Number).String() != "7" {
+		t.Fatalf("gameplay block not copied: %v", pr["gameplay_options"])
+	}
+}

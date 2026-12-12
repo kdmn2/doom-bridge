@@ -23,7 +23,7 @@ type Doc struct {
 	root map[string]any
 }
 
-type Engine struct{ ID, Name, Path string }
+type Engine struct{ ID, Name, Path, Family string }
 type IWAD struct{ Name, Path string }
 
 func Load(path string) (*Doc, error) {
@@ -62,17 +62,35 @@ func (d *Doc) Engines() []Engine {
 		if m == nil || m["separator"] == true || str(m, "id") == "" {
 			continue
 		}
-		out = append(out, Engine{ID: str(m, "id"), Name: str(m, "name"), Path: str(m, "path")})
+		out = append(out, Engine{ID: str(m, "id"), Name: str(m, "name"), Path: str(m, "path"), Family: str(m, "family")})
 	}
 	return out
 }
 
-// DefaultEngineID is the configured default engine, else the first one.
-func (d *Doc) DefaultEngineID() string {
+// PickEngine chooses the engine for new presets: the one named by preferred (id or name),
+// else DoomRunnerPlus's default engine, else the first ZDoom-family engine (it runs the
+// widest range of mods), else the first engine. It returns "" when none is configured.
+func (d *Doc) PickEngine(preferred string) string {
 	engines := d.Engines()
-	want := str(obj(d.root, "engines"), "default_engine")
+	find := func(want string) string {
+		if want == "" {
+			return ""
+		}
+		for _, e := range engines {
+			if strings.EqualFold(e.ID, want) || strings.EqualFold(e.Name, want) {
+				return e.ID
+			}
+		}
+		return ""
+	}
+	if id := find(preferred); id != "" {
+		return id
+	}
+	if id := find(str(obj(d.root, "engines"), "default_engine")); id != "" {
+		return id
+	}
 	for _, e := range engines {
-		if e.ID == want || e.Name == want {
+		if strings.EqualFold(e.Family, "ZDoom") {
 			return e.ID
 		}
 	}
@@ -80,6 +98,27 @@ func (d *Doc) DefaultEngineID() string {
 		return engines[0].ID
 	}
 	return ""
+}
+
+// InheritDefaults copies the gamescope settings from the first preset outside the managed
+// block, so bridge presets start the same way the user's own presets do on this device.
+func (d *Doc) InheritDefaults(section string, preset map[string]any) {
+	own := map[string]bool{}
+	for _, n := range d.BlockNames(section) {
+		own[n] = true
+	}
+	presets, _ := d.root["presets"].([]any)
+	for _, p := range presets {
+		m, _ := p.(map[string]any)
+		if m == nil || m["separator"] == true || own[str(m, "name")] {
+			continue
+		}
+		if v, ok := m["use_gamescope"]; ok {
+			preset["use_gamescope"] = v
+			preset["gamescope_args"] = m["gamescope_args"]
+		}
+		return
+	}
 }
 
 // IWADs returns the IWADs DoomRunnerPlus knows: its explicit list, or the files in its IWAD folder.
@@ -135,27 +174,85 @@ func (d *Doc) DefaultIWAD() string {
 	return ""
 }
 
-// NewPreset builds a preset with every key DoomRunnerPlus's loader reads.
-// mods are loaded in the given order, which is the server's authoritative load order.
-func NewPreset(name, engineID, iwadPath string, mods []string) map[string]any {
-	list := make([]any, 0, len(mods))
-	for _, m := range mods {
-		list = append(list, map[string]any{"path": m, "checked": true})
+// NewPreset builds a preset with every key DoomRunnerPlus's loader reads. Maps go to
+// selected_mappacks and mods to mods; mapsAfterMods mirrors load_maps_after_mods.
+func NewPreset(name, engineID, iwadPath string, maps, mods []string, mapsAfterMods bool) map[string]any {
+	toList := func(paths []string, mod bool) []any {
+		out := make([]any, 0, len(paths))
+		for _, p := range paths {
+			if mod {
+				out = append(out, map[string]any{"path": p, "checked": true})
+			} else {
+				out = append(out, p)
+			}
+		}
+		return out
 	}
 	return map[string]any{
 		"name":                 name,
 		"selected_engine":      engineID,
 		"selected_config":      "",
 		"selected_IWAD":        iwadPath,
-		"selected_mappacks":    []any{},
-		"mods":                 list,
-		"load_maps_after_mods": false,
+		"selected_mappacks":    toList(maps, false),
+		"mods":                 toList(mods, true),
+		"load_maps_after_mods": mapsAfterMods,
 		"use_gamescope":        false,
 		"gamescope_args":       "",
-		"alternative_paths":    map[string]any{},
-		"additional_args":      "",
-		"env_vars":             map[string]any{},
+		"alternative_paths": map[string]any{
+			"config_dir": "", "demo_dir": "", "save_dir": "", "screenshot_dir": "",
+		},
+		"additional_args": "",
+		"env_vars":        map[string]any{},
 	}
+}
+
+// storageGroups maps options_storage keys to the per-preset blocks they govern.
+var storageGroups = map[string][]string{
+	"launch_opts":   {"launch_options", "multiplayer_options"},
+	"gameplay_opts": {"gameplay_options"},
+	"compat_opts":   {"compatibility_options"},
+	"video_opts":    {"video_options"},
+	"audio_opts":    {"audio_options"},
+}
+
+// FillStorage adds the option blocks DoomRunnerPlus expects inside each preset when the
+// user chose "store to preset" (options_storage value 2). The block is copied from the
+// first existing preset that has it; compatibility falls back to its neutral default.
+func (d *Doc) FillStorage(preset map[string]any) {
+	storage := obj(d.root, "options_storage")
+	presets, _ := d.root["presets"].([]any)
+	for group, keys := range storageGroups {
+		if n, _ := storage[group].(json.Number); n.String() != "2" {
+			continue
+		}
+		for _, key := range keys {
+			if _, ok := preset[key]; ok {
+				continue
+			}
+			var src any
+			for _, p := range presets {
+				if m, _ := p.(map[string]any); m != nil && m[key] != nil {
+					src = m[key]
+					break
+				}
+			}
+			if src == nil && key == "compatibility_options" {
+				src = map[string]any{"compat_mode": json.Number("-1"), "compatflags1": json.Number("0"), "compatflags2": json.Number("0")}
+			}
+			if src != nil {
+				preset[key] = deepCopy(src)
+			}
+		}
+	}
+}
+
+func deepCopy(v any) any {
+	b, _ := json.Marshal(v)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var out any
+	_ = dec.Decode(&out)
+	return out
 }
 
 func isSeparator(p any) bool {
@@ -235,7 +332,7 @@ func (d *Doc) Save() error {
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
-	enc.SetIndent("", "\t")
+	enc.SetIndent("", "    ")
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(d.root); err != nil {
 		return err

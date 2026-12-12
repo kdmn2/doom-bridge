@@ -17,6 +17,7 @@ type Config struct {
 	LibraryDir        string `json:"library_dir"`         // where downloaded files live
 	OptionsPath       string `json:"options_path"`        // DoomRunnerPlus options.json that couch-doom reads
 	CouchDoomStateDir string `json:"couchdoom_state_dir"` // folder holding couch-doom's descriptions.json
+	Engine            string `json:"engine"`              // engine name or id for new presets; empty = automatic
 	Listen            string `json:"listen"`              // local UI address
 	Section           string `json:"preset_section"`      // separator title that owns bridge presets
 }

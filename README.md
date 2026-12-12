@@ -33,12 +33,13 @@ state in `~/.local/share/doom-bridge/state.json`.
 2. Fetches the release manifest and downloads every file in the server's load order into
    `<library>/releases/<releaseId>/`. Files resume, and are checked for size and SHA-256 before
    they appear under their final name.
-3. Finds the commercial IWAD the release needs by SHA-256 among DoomRunnerPlus's own IWADs
+3. Uses the engine named in Settings (blank: DoomRunnerPlus's default engine, else the first ZDoom-family one) and copies the gamescope setting from your first own preset.
+4. Finds the commercial IWAD the release needs by SHA-256 among DoomRunnerPlus's own IWADs
    (it is never downloaded). Redistributable IWADs are downloaded.
-4. Replaces only the presets under the `--- Doom Bridge ---` separator in `options.json`
+5. Replaces only the presets under the `--- Doom Bridge ---` separator in `options.json`
    (unknown keys elsewhere in the file are preserved; the three newest backups are kept as
    `options.json.bridge-*.bak`). A package that fails transiently keeps its previous preset.
-5. Writes title, author and description for each map into couch-doom's `descriptions.json`
+6. Writes title, author and description for each map into couch-doom's `descriptions.json`
    (other entries in that file are left alone).
 
 Unticking a collection removes its presets on the next sync; downloaded files are removed only
@@ -52,6 +53,6 @@ editing, `internal/couchdoom` descriptions.json, `internal/syncer` the orchestra
 
 ## Not yet verified
 
-- Against a real DoomRunnerPlus `options.json` and couch-doom on a Deck (formats were taken from
-  DoomRunnerPlus 2.0.8 source and couch-doom's reader).
+- Against a live server and couch-doom on a Deck. The preset format is tested against a real
+  DoomRunnerPlus 2.0.5 `options.json` from a Deck (`internal/runner/testdata`).
 - couch-doom's `state/` location for a packaged Linux build (set it in Settings).

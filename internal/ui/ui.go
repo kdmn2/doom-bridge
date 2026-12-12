@@ -106,6 +106,7 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 		"config": map[string]any{
 			"server_url":          s.Cfg.ServerURL,
 			"token_set":           s.Cfg.Token != "",
+			"engine":              s.Cfg.Engine,
 			"library_dir":         s.Cfg.LibraryDir,
 			"options_path":        s.Cfg.OptionsPath,
 			"couchdoom_state_dir": s.Cfg.CouchDoomStateDir,
@@ -165,6 +166,7 @@ func (s *Server) postConfig(w http.ResponseWriter, r *http.Request) {
 	if v := raw["token"]; v != nil && strings.TrimSpace(*v) != "" { // empty keeps the saved token
 		s.Cfg.Token = strings.TrimSpace(*v)
 	}
+	set("engine", &s.Cfg.Engine)
 	set("library_dir", &s.Cfg.LibraryDir)
 	set("options_path", &s.Cfg.OptionsPath)
 	set("couchdoom_state_dir", &s.Cfg.CouchDoomStateDir)

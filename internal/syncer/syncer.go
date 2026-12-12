@@ -66,7 +66,7 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	engine := doc.DefaultEngineID()
+	engine := doc.PickEngine(d.Cfg.Engine)
 	if engine == "" {
 		return nil, errors.New("no engine is configured in DoomRunnerPlus; add one there first")
 	}
@@ -257,6 +257,7 @@ func resolve(ctx context.Context, d Deps, doc *runner.Doc, iwads *iwadIndex, pac
 func install(ctx context.Context, d Deps, doc *runner.Doc, engine string, pl *plan, names map[string]bool) (state.Package, error) {
 	m := pl.manifest
 	var paths []string
+	var isMap []bool
 	dirs := map[string]bool{}
 	var dirList []string
 	for _, e := range m.LoadOrder {
@@ -266,6 +267,7 @@ func install(ctx context.Context, d Deps, doc *runner.Doc, engine string, pl *pl
 			return state.Package{}, err
 		}
 		paths = append(paths, p)
+		isMap = append(isMap, e.Role == "pwad")
 		if !dirs[dir] {
 			dirs[dir] = true
 			dirList = append(dirList, dir)
@@ -293,9 +295,13 @@ func install(ctx context.Context, d Deps, doc *runner.Doc, engine string, pl *pl
 			break
 		}
 	}
+	maps, mods, after := splitLoadOrder(paths, isMap)
+	preset := runner.NewPreset(name, engine, iwad, maps, mods, after)
+	doc.FillStorage(preset)
+	doc.InheritDefaults(d.Cfg.Section, preset)
 	return state.Package{
 		ReleaseID: m.RootReleaseID,
-		Preset:    runner.NewPreset(name, engine, iwad, paths),
+		Preset:    preset,
 		DescKey:   key,
 		Dirs:      dirList,
 	}, nil
@@ -317,4 +323,36 @@ func describe(p *dwm.Package) couchdoom.Entry {
 		desc = string(r[:2000])
 	}
 	return couchdoom.Entry{Title: p.Title, Author: strings.Join(p.Authors, ", "), Description: desc}
+}
+
+// splitLoadOrder places map files in the launcher's map-pack list and everything else in
+// its mod list, but only when the launcher can reproduce the server's load order that way:
+// all maps before all mods, or all mods before all maps. Otherwise every file goes in the
+// mod list, which keeps the exact order.
+func splitLoadOrder(paths []string, isMap []bool) (maps, mods []string, mapsAfterMods bool) {
+	firstMap, lastMap, firstMod, lastMod := -1, -1, -1, -1
+	for i, m := range isMap {
+		if m {
+			if firstMap < 0 {
+				firstMap = i
+			}
+			lastMap = i
+		} else {
+			if firstMod < 0 {
+				firstMod = i
+			}
+			lastMod = i
+		}
+	}
+	switch {
+	case firstMod < 0:
+		return paths, nil, false
+	case firstMap < 0:
+		return nil, paths, false
+	case lastMap < firstMod: // maps first
+		return paths[:firstMod], paths[firstMod:], false
+	case lastMod < firstMap: // mods first
+		return paths[firstMap:], paths[:firstMap], true
+	}
+	return nil, paths, false
 }
