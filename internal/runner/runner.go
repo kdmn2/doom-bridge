@@ -119,10 +119,12 @@ func (d *Doc) PickEngine(preferred string) (string, error) {
 
 // InheritDefaults copies the gamescope settings from the first preset outside the managed
 // block, so bridge presets start the same way the user's own presets do on this device.
-func (d *Doc) InheritDefaults(section string, preset map[string]any) {
+func (d *Doc) InheritDefaults(sections []string, preset map[string]any) {
 	own := map[string]bool{}
-	for _, n := range d.BlockNames(section) {
-		own[n] = true
+	for _, sec := range sections {
+		for _, n := range d.BlockNames(sec) {
+			own[n] = true
+		}
 	}
 	presets, _ := d.root["presets"].([]any)
 	for _, p := range presets {
@@ -327,6 +329,62 @@ func (d *Doc) ReplaceBlock(section string, presets []map[string]any) {
 		}
 	}
 	d.root["presets"] = out
+}
+
+// Group is one separator and the presets listed under it.
+type Group struct {
+	Title   string
+	Presets []map[string]any
+}
+
+// ReplaceGroups removes every block whose separator title is in owned (the separator and
+// the presets under it), then appends one block per non-empty group at the end. A group
+// whose title matches a separator the user owns (not in owned) gets " (Doom Bridge)"
+// appended so the user's own presets are never replaced. It returns the titles written.
+func (d *Doc) ReplaceGroups(owned []string, groups []Group) []string {
+	own := map[string]bool{}
+	for _, t := range owned {
+		own[t] = true
+	}
+	old, _ := d.root["presets"].([]any)
+	var out []any
+	taken := map[string]bool{}
+	skipping := false
+	for _, p := range old {
+		if isSeparator(p) {
+			t := sepTitle(p)
+			skipping = own[t]
+			if skipping {
+				continue
+			}
+			taken[t] = true
+		}
+		if skipping {
+			continue
+		}
+		out = append(out, p)
+	}
+	var titles []string
+	for _, g := range groups {
+		if len(g.Presets) == 0 {
+			continue
+		}
+		title := strings.TrimSpace(g.Title)
+		if title == "" {
+			title = "Doom Bridge"
+		}
+		for taken[title] {
+			title += " (Doom Bridge)"
+		}
+		taken[title] = true
+		titles = append(titles, title)
+		out = append(out, map[string]any{"name": "--- " + title + " ---", "separator": true})
+		for _, np := range g.Presets {
+			out = append(out, np)
+		}
+	}
+	d.root["presets"] = out
+	return titles
 }
 
 // BlockNames returns the names of the presets currently in the block.

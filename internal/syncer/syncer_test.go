@@ -167,6 +167,9 @@ func TestSyncEndToEnd(t *testing.T) {
 	if presets[0].(map[string]any)["custom"] != true {
 		t.Fatal("user preset altered")
 	}
+	if sep := presets[1].(map[string]any); sep["separator"] != true || sep["name"] != "--- Deck ---" {
+		t.Fatalf("group separator should carry the collection name: %v", sep)
+	}
 	p := presets[2].(map[string]any)
 	if p["name"] != "Map p1" || p["selected_engine"] != "e1" || !strings.HasSuffix(p["selected_IWAD"].(string), "DOOM2.WAD") {
 		t.Fatalf("bad preset: %v", p)
@@ -222,7 +225,7 @@ func TestUnselectingRemovesPresetsAndFiles(t *testing.T) {
 	if _, err := Sync(context.Background(), d, nil); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(readJSON(t, d.Cfg.OptionsPath)["presets"].([]any)); n != 2 { // Mine + empty separator
+	if n := len(readJSON(t, d.Cfg.OptionsPath)["presets"].([]any)); n != 1 { // Mine only: the emptied group and its separator are gone
 		t.Fatalf("presets left: %d", n)
 	}
 	if _, err := os.Stat(filepath.Join(d.Cfg.LibraryDir, "releases", "r1")); err == nil {

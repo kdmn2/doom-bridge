@@ -37,7 +37,7 @@ state in `~/.local/share/doom-bridge/state.json`.
 3. Uses the engine named in Settings (blank: DoomRunnerPlus's default engine, else the first ZDoom-family one) and copies the gamescope setting from your first own preset.
 4. Finds the commercial IWAD the release needs by SHA-256 among DoomRunnerPlus's own IWADs
    (it is never downloaded). Redistributable IWADs are downloaded.
-5. Replaces only the presets under the `--- Doom Bridge ---` separator in `options.json`
+5. Replaces only the presets under its own separators in `options.json` (one `--- <collection name> ---` group per synced collection; a package in several collections goes under the first one selected)
    (unknown keys elsewhere in the file are preserved; the three newest backups are kept as
    `options.json.bridge-*.bak`). A package that fails transiently keeps its previous preset.
 6. Writes title, author and description for each map into couch-doom's `descriptions.json`

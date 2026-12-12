@@ -39,7 +39,7 @@ func TestDeckOptionsFile(t *testing.T) {
 	}
 	p := NewPreset("X", "9517432F", "/i/DOOM2.WAD", []string{"/m/x.wad"}, []string{"/m/y.deh"}, false)
 	doc.FillStorage(p)
-	doc.InheritDefaults("Doom Bridge", p)
+	doc.InheritDefaults([]string{"Doom Bridge"}, p)
 	if p["compatibility_options"] != nil || p["gameplay_options"] != nil {
 		t.Fatal("options are global in this file and must not be written per preset")
 	}
@@ -109,5 +109,24 @@ func TestEnginePickIgnoresBrowserAndRejectsUnknownName(t *testing.T) {
 	}
 	if id, _ := doc.PickEngine("c"); id != "C" {
 		t.Fatalf("by id: %q", id)
+	}
+}
+
+func TestReplaceGroups(t *testing.T) {
+	doc := loadFixture(t)
+	a := map[string]any{"name": "A"}
+	b := map[string]any{"name": "B"}
+	titles := doc.ReplaceGroups(nil, []Group{{"best", []map[string]any{a}}, {"empty", nil}, {"more", []map[string]any{b}}})
+	if len(titles) != 2 || titles[0] != "best" || titles[1] != "more" {
+		t.Fatalf("titles %v", titles)
+	}
+	// Second pass: our blocks are replaced, and a user separator of the same name is not touched.
+	titles = doc.ReplaceGroups([]string{"best", "more"}, []Group{{"more", []map[string]any{b}}})
+	if len(titles) != 1 || titles[0] != "more" || len(doc.BlockNames("best")) != 0 {
+		t.Fatalf("second pass %v %v", titles, doc.BlockNames("best"))
+	}
+	titles = doc.ReplaceGroups(nil, []Group{{"more", []map[string]any{a}}})
+	if titles[0] != "more (Doom Bridge)" {
+		t.Fatalf("collision %v", titles)
 	}
 }

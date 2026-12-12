@@ -89,6 +89,7 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 		d.logf("Warning: %s", msg)
 	}
 	var pkgIDs []string
+	groupOf := map[string]string{} // packageId -> collection name (first selected collection wins)
 	seen := map[string]bool{}
 	for _, id := range selected {
 		c, ok := byID[id]
@@ -100,6 +101,7 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 			if !seen[p] {
 				seen[p] = true
 				pkgIDs = append(pkgIDs, p)
+				groupOf[p] = c.Name
 			}
 		}
 	}
@@ -137,7 +139,7 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 
 	// Phase 2: download and build presets.
 	newPkgs := map[string]state.Package{}
-	var presets []map[string]any
+	presetOf := map[string]map[string]any{}
 	names := map[string]bool{}
 	for _, id := range pkgIDs {
 		prior, hadPrior := d.State.Packages[id]
@@ -145,7 +147,7 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 		if pl == nil {
 			if hadPrior { // transient failure: keep what worked before
 				newPkgs[id] = prior
-				presets = append(presets, prior.Preset)
+				presetOf[id] = prior.Preset
 				names[fmt.Sprint(prior.Preset["name"])] = true
 			}
 			res.Skipped++
@@ -157,14 +159,14 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 			warn("%s: %v", pl.pkg.Title, err)
 			if hadPrior {
 				newPkgs[id] = prior
-				presets = append(presets, prior.Preset)
+				presetOf[id] = prior.Preset
 				names[fmt.Sprint(prior.Preset["name"])] = true
 			}
 			res.Skipped++
 			continue
 		}
 		newPkgs[id] = sp
-		presets = append(presets, sp.Preset)
+		presetOf[id] = sp.Preset
 		res.Synced++
 	}
 	if ctx.Err() != nil {
@@ -172,11 +174,30 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 	}
 
 	// Phase 3: write the launcher and couch-doom files.
-	doc.ReplaceBlock(d.Cfg.Section, presets)
+	// One separator per collection, named after it. The legacy single section is always
+	// cleaned up so older syncs migrate.
+	var groups []runner.Group
+	gi := map[string]int{}
+	for _, id := range pkgIDs {
+		pr := presetOf[id]
+		if pr == nil {
+			continue
+		}
+		g := groupOf[id]
+		i, ok := gi[g]
+		if !ok {
+			i = len(groups)
+			gi[g] = i
+			groups = append(groups, runner.Group{Title: g})
+		}
+		groups[i].Presets = append(groups[i].Presets, pr)
+	}
+	titles := doc.ReplaceGroups(append(append([]string{}, d.State.Groups...), d.Cfg.Section), groups)
 	if err := doc.Save(); err != nil {
 		return res, fmt.Errorf("writing options.json: %w", err)
 	}
-	d.logf("Updated %d preset(s) under %q", len(presets), d.Cfg.Section)
+	d.State.Groups = titles
+	d.logf("Updated %d preset(s) in %d group(s): %s", len(presetOf), len(titles), strings.Join(titles, ", "))
 
 	var oldKeys []string
 	set := map[string]couchdoom.Entry{}
@@ -346,7 +367,7 @@ func install(ctx context.Context, d Deps, doc *runner.Doc, engine string, pl *pl
 	maps, mods, after := splitLoadOrder(paths, isMap)
 	preset := runner.NewPreset(name, engine, iwad, maps, mods, after)
 	doc.FillStorage(preset)
-	doc.InheritDefaults(d.Cfg.Section, preset)
+	doc.InheritDefaults(append(append([]string{}, d.State.Groups...), d.Cfg.Section), preset)
 	return state.Package{
 		ReleaseID: m.RootReleaseID,
 		Preset:    preset,

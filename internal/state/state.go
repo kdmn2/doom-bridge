@@ -20,7 +20,8 @@ type Package struct {
 
 type State struct {
 	Selected []string           `json:"selected_collections"`
-	Packages map[string]Package `json:"packages"` // by packageId
+	Groups   []string           `json:"groups,omitempty"` // separator titles doom-bridge owns in options.json
+	Packages map[string]Package `json:"packages"`         // by packageId
 	path     string
 }
 
