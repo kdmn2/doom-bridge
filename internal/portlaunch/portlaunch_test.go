@@ -69,6 +69,9 @@ func TestUpdateWritesPerEngineCopies(t *testing.T) {
 	if presets[2].(map[string]any)["selected_engine"] != "id-dsda-doom" {
 		t.Fatalf("bridge preset not switched: %v", presets[2])
 	}
+	if len(res.Skipped) != 1 || !strings.HasPrefix(res.Skipped[0], "gone: not found at ") {
+		t.Fatalf("skipped = %v", res.Skipped)
+	}
 	if _, err := os.Stat(filepath.Join(lib, "launchers", "gone.json")); err == nil {
 		t.Fatal("copy written for an engine that is not installed")
 	}
@@ -90,5 +93,23 @@ func TestRelativePathsRefused(t *testing.T) {
 	doc, _ := runner.Load(writeOptions(t, dir, false, nil))
 	if _, err := Update(doc, filepath.Join(dir, "lib"), "", nil); err == nil {
 		t.Fatal("expected an error for relative paths")
+	}
+}
+
+func TestUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "ok")
+	os.WriteFile(exe, []byte("x"), 0o755)
+	plain := filepath.Join(dir, "plain")
+	os.WriteFile(plain, []byte("x"), 0o644)
+	link := filepath.Join(dir, "link")
+	os.Symlink(filepath.Join(dir, "nowhere"), link)
+	for path, wantSub := range map[string]string{
+		exe: "", "": "no program", plain: "not executable", dir: "folder", link: "not found", filepath.Join(dir, "x"): "not found",
+	} {
+		got := unavailable(path)
+		if (wantSub == "") != (got == "") || !strings.Contains(got, wantSub) {
+			t.Errorf("unavailable(%q) = %q, want %q", path, got, wantSub)
+		}
 	}
 }

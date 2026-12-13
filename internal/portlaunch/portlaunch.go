@@ -20,7 +20,8 @@ import (
 // Result says what Update did.
 type Result struct {
 	Written []string // engine names that got a launcher file
-	Removed []string // stale launcher folders deleted
+	Skipped []string // engines left out, each with the reason ("uzdooom: not found at …")
+	Removed []string // stale launcher files deleted
 	Note    string   // a problem that did not stop the files being written
 }
 
@@ -35,8 +36,9 @@ func Update(doc *runner.Doc, libraryDir, stateDir string, ownedTitles []string) 
 	var paths []string
 	want := map[string]bool{}
 	for _, e := range doc.Engines() {
-		if e.Path == "" || !fsutil.Exists(e.Path) {
-			continue // a leftover entry for a port that is not installed
+		if why := unavailable(e.Path); why != "" {
+			res.Skipped = append(res.Skipped, e.Name+": "+why) // e.g. a leftover entry for a removed port
+			continue
 		}
 		// couch-doom labels every such entry "DoomRunner" and shows the file's path underneath,
 		// so the file is named after the port to make it readable there.
@@ -78,4 +80,23 @@ func Update(doc *runner.Doc, libraryDir, stateDir string, ownedTitles []string) 
 		}
 	}
 	return res, nil
+}
+
+// unavailable says why the program at path cannot be started as a source port, or "" if it can.
+func unavailable(path string) string {
+	if path == "" {
+		return "no program set"
+	}
+	info, err := os.Stat(path) // follows symlinks, so a dangling link is "not found"
+	switch {
+	case err != nil:
+		return "not found at " + path
+	case info.IsDir():
+		return path + " is a folder, not a program"
+	case !info.Mode().IsRegular():
+		return path + " is not a program"
+	case info.Mode().Perm()&0o111 == 0:
+		return path + " is not executable"
+	}
+	return ""
 }

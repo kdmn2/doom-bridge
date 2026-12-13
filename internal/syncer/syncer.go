@@ -240,6 +240,9 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 			warn("couch-doom launchers not updated: %v", err)
 		} else {
 			d.logf("couch-doom launchers: %s", strings.Join(r.Written, ", "))
+			for _, sk := range r.Skipped {
+				d.logf("couch-doom launcher left out, %s", sk)
+			}
 			if r.Note != "" {
 				warn("%s", r.Note)
 			}

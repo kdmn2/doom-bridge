@@ -265,6 +265,9 @@ func (u *ui) updateLauncherEntries() {
 		u.setStatus = r.Note
 	default:
 		u.setStatus = "couch-doom launchers: " + strings.Join(r.Written, ", ") + ". Use Choose launcher in couch-doom."
+		if len(r.Skipped) > 0 {
+			u.setStatus += " Left out: " + strings.Join(r.Skipped, "; ")
+		}
 	}
 }
 
