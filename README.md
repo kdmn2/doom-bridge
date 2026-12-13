@@ -56,6 +56,25 @@ they are. The copies are listed in that `[added_launchers]` section (other lines
 `settings.ini.bridge-bak` holds the previous version), so **Choose launcher** in couch-doom shows one row per
 port (couch-doom labels each "DoomRunner"; the file name under it, e.g. `.../launchers/uzdoom.json`, says which port). The copies are rebuilt at every sync. Close couch-doom first; it rewrites its settings on exit. DoomRunnerPlus has to store absolute paths.
 
+## Without DoomRunnerPlus (standalone mode)
+
+Tick **Don't use DoomRunnerPlus** in Settings. doom-bridge then keeps its own presets file,
+`<download folder>/launchers/doom-bridge.json`, in DoomRunner's format, and never reads or
+writes DoomRunnerPlus's `options.json` (so "close DoomRunnerPlus first" no longer applies).
+couch-doom lists the file under Choose launcher together with one file per source port.
+
+- **Import** copies your ports, IWAD folder and presets from DoomRunnerPlus once. Presets you made
+  there stay in the file; editing them needs DoomRunner(Plus) or a text editor, since doom-bridge
+  only manages the presets it syncs.
+- **Source ports** screen: scan this device, add a program by path, choose its family, hide it from
+  couch-doom, and give it extra arguments, environment variables and a compatibility mode.
+- **IWAD folder** setting: the folder with DOOM2.WAD and friends.
+- **Launch settings** screen: launch prefix (for example `gamemoderun`), extra arguments and
+  environment, resolution and display, frame-rate counter, pistol start, fast/respawning monsters,
+  cheats, and audio switches. Empty or unticked means "keep what is already there". They are
+  written into the launcher files (in standalone mode also into the base file). couch-doom only
+  honours these; gamescope, fullscreen and vsync from DoomRunnerPlus are ignored by it.
+
 ## What a sync does
 
 1. Reads the chosen collections and each package's latest release (the one an admin selected

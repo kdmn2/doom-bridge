@@ -349,3 +349,58 @@ func TestWarnsWhenCouchDoomReadsElsewhere(t *testing.T) {
 		t.Fatalf("no warning in %v", res.Warnings)
 	}
 }
+
+func TestStandaloneSync(t *testing.T) {
+	d, _, dir := setup(t)
+	exe := filepath.Join(dir, "bin", "uzdoom")
+	os.MkdirAll(filepath.Dir(exe), 0o755)
+	os.WriteFile(exe, []byte("x"), 0o755)
+	d.Cfg.Standalone = true
+	d.Cfg.IWADDir = filepath.Join(dir, "iwads")
+	d.Cfg.Ports = []config.Port{{Name: "uzdoom", Path: exe, Family: "ZDoom", Args: "+vid_preferbackend 3", Compat: "2"}}
+	d.Cfg.Launch = config.Launch{ResX: 1280, ResY: 800, Prefix: "gamemoderun", PistolStart: true}
+	d.IsRunning = func() bool { t.Fatal("DoomRunner check must be skipped in standalone mode"); return false }
+	before, _ := os.ReadFile(d.Cfg.OptionsPath)
+
+	if _, err := Sync(context.Background(), d, []string{"c1"}); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.ReadFile(d.Cfg.OptionsPath); string(after) != string(before) {
+		t.Fatal("DoomRunnerPlus options.json was touched in standalone mode")
+	}
+	own := readJSON(t, d.Cfg.StandalonePath())
+	presets := own["presets"].([]any)
+	if len(presets) != 4 { // separator + 3 presets
+		t.Fatalf("presets: %d", len(presets))
+	}
+	engines := own["engines"].(map[string]any)["engine_list"].([]any)
+	if len(engines) != 1 || engines[0].(map[string]any)["name"] != "uzdoom" {
+		t.Fatalf("engines: %v", engines)
+	}
+	if got := presets[1].(map[string]any)["selected_engine"]; got != engines[0].(map[string]any)["id"] {
+		t.Fatalf("preset engine %v", got)
+	}
+	if !strings.Contains(presets[1].(map[string]any)["additional_args"].(string), "+vid_preferbackend 3") {
+		t.Fatalf("port args missing: %v", presets[1])
+	}
+	if own["global_options"].(map[string]any)["cmd_prefix"] != "gamemoderun" {
+		t.Fatal("launch prefix not applied")
+	}
+	if v := own["video_options"].(map[string]any); v["resolution_x"] != float64(1280) || v["resolution_y"] != float64(800) {
+		t.Fatalf("video: %v", v)
+	}
+	if own["gameplay_options"].(map[string]any)["pistol_start"] != true || own["compatibility_options"].(map[string]any)["compat_mode"] != float64(2) {
+		t.Fatalf("gameplay/compat: %v %v", own["gameplay_options"], own["compatibility_options"])
+	}
+	if _, err := os.Stat(filepath.Join(d.Cfg.LibraryDir, "launchers", "uzdoom.json")); err != nil {
+		t.Fatalf("per-port launcher missing: %v", err)
+	}
+}
+
+func TestStandaloneNeedsPortsAndIWADs(t *testing.T) {
+	d, _, _ := setup(t)
+	d.Cfg.Standalone = true
+	if _, err := Sync(context.Background(), d, []string{"c1"}); err == nil || !strings.Contains(err.Error(), "source port") {
+		t.Fatalf("err = %v", err)
+	}
+}

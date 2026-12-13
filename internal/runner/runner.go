@@ -7,6 +7,8 @@ package runner
 
 import (
 	"bytes"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,7 +26,7 @@ type Doc struct {
 	root map[string]any
 }
 
-type Engine struct{ ID, Name, Path, Family string }
+type Engine struct{ ID, Name, Path, Family, ConfigDir string }
 type IWAD struct{ Name, Path string }
 
 func Load(path string) (*Doc, error) {
@@ -63,7 +65,7 @@ func (d *Doc) Engines() []Engine {
 		if m == nil || m["separator"] == true || str(m, "id") == "" {
 			continue
 		}
-		out = append(out, Engine{ID: str(m, "id"), Name: str(m, "name"), Path: str(m, "path"), Family: str(m, "family")})
+		out = append(out, Engine{ID: str(m, "id"), Name: str(m, "name"), Path: str(m, "path"), Family: str(m, "family"), ConfigDir: str(m, "config_dir")})
 	}
 	return out
 }
@@ -462,23 +464,10 @@ func (d *Doc) UsesAbsolutePaths() bool {
 // WithEngine returns a copy of the document in which every preset under the owned separator
 // titles launches with engineID. Presets outside those groups are left alone.
 func (d *Doc) WithEngine(engineID string, owned []string) *Doc {
-	own := map[string]bool{}
-	for _, t := range owned {
-		own[t] = true
-	}
-	cp, _ := deepCopy(d.root).(map[string]any)
-	in := false
-	presets, _ := cp["presets"].([]any)
-	for _, p := range presets {
-		if isSeparator(p) {
-			in = own[sepTitle(p)]
-			continue
-		}
-		if m, _ := p.(map[string]any); m != nil && in {
-			m["selected_engine"] = engineID
-		}
-	}
-	return &Doc{Path: d.Path, root: cp}
+	cp := &Doc{Path: d.Path}
+	cp.root, _ = deepCopy(d.root).(map[string]any)
+	cp.OwnedPresets(owned, func(p map[string]any) { p["selected_engine"] = engineID })
+	return cp
 }
 
 func pruneBackups(path string, keep int) {
@@ -498,4 +487,176 @@ func SetSaveDir(preset map[string]any, dir string) {
 		preset["alternative_paths"] = ap
 	}
 	ap["save_dir"] = dir
+}
+
+// NewDoc returns a fresh DoomRunner-format document that will be written to path. It has no
+// engines, IWAD folder or presets yet; every option block starts with DoomRunner's defaults,
+// stored globally (one set of options for all presets).
+func NewDoc(path string) *Doc {
+	obj := func(kv ...any) map[string]any {
+		m := map[string]any{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	return &Doc{Path: path, root: map[string]any{
+		"version":               "2.0.8",
+		"use_absolute_paths":    true,
+		"engines":               obj("default_engine", "", "engine_list", []any{}),
+		"IWADs":                 obj("auto_update", true, "default_iwad", "", "directory", "", "search_subdirs", false),
+		"options_storage":       obj("launch_opts", 1, "gameplay_opts", 1, "compat_opts", 1, "video_opts", 1, "audio_opts", 1),
+		"global_options":        obj("additional_args", "", "cmd_prefix", "", "env_vars", obj()),
+		"launch_options":        obj("launch_mode", 0, "map_name", "MAP01", "save_file", ""),
+		"gameplay_options":      obj("skill_num", 3, "skill_idx", 2, "no_monsters", false, "fast_monsters", false, "monsters_respawn", false, "pistol_start", false, "allow_cheats", false, "dmflags1", 0, "dmflags2", 0, "dmflags3", 0),
+		"compatibility_options": obj("compat_mode", -1, "compatflags1", 0, "compatflags2", 0),
+		"video_options":         obj("monitor_idx", 0, "resolution_x", 0, "resolution_y", 0, "show_fps", false),
+		"audio_options":         obj("no_sound", false, "no_sfx", false, "no_music", false),
+		"presets":               []any{},
+	}}
+}
+
+// EngineID is a stable DoomRunner-style engine id derived from the engine's name, so presets
+// keep pointing at the same engine however often the list is rebuilt.
+func EngineID(name string) string {
+	sum := sha1.Sum([]byte(strings.ToLower(name)))
+	return strings.ToUpper(hex.EncodeToString(sum[:4]))
+}
+
+// SetEngines replaces the engine list. Other keys of the engines block are kept.
+func (d *Doc) SetEngines(list []Engine) {
+	eng := obj(d.root, "engines")
+	if eng == nil {
+		eng = map[string]any{}
+		d.root["engines"] = eng
+	}
+	items := make([]any, 0, len(list))
+	for _, e := range list {
+		id := e.ID
+		if id == "" {
+			id = EngineID(e.Name)
+		}
+		items = append(items, map[string]any{"id": id, "name": e.Name, "path": e.Path, "family": e.Family, "config_dir": e.ConfigDir, "data_dir": e.ConfigDir})
+	}
+	eng["engine_list"] = items
+}
+
+// SetIWADDir makes DoomRunner list every IWAD in dir.
+func (d *Doc) SetIWADDir(dir string) {
+	sec := obj(d.root, "IWADs")
+	if sec == nil {
+		sec = map[string]any{}
+		d.root["IWADs"] = sec
+	}
+	sec["auto_update"] = true
+	sec["directory"] = dir
+}
+
+// IWADDir returns the IWAD folder DoomRunner scans, or the folder of the first listed IWAD.
+func (d *Doc) IWADDir() string {
+	sec := obj(d.root, "IWADs")
+	if auto, _ := sec["auto_update"].(bool); auto {
+		return str(sec, "directory")
+	}
+	if list := d.IWADs(); len(list) > 0 {
+		return filepath.Dir(list[0].Path)
+	}
+	return ""
+}
+
+// SetGlobal sets a key of the global_options block.
+func (d *Doc) SetGlobal(key string, val any) {
+	g := obj(d.root, "global_options")
+	if g == nil {
+		g = map[string]any{}
+		d.root["global_options"] = g
+	}
+	g[key] = val
+}
+
+// MergeGlobalEnv adds environment variables to global_options.
+func (d *Doc) MergeGlobalEnv(env map[string]string) {
+	g := obj(d.root, "global_options")
+	if g == nil {
+		g = map[string]any{}
+		d.root["global_options"] = g
+	}
+	cur, _ := g["env_vars"].(map[string]any)
+	if cur == nil {
+		cur = map[string]any{}
+		g["env_vars"] = cur
+	}
+	for k, v := range env {
+		cur[k] = v
+	}
+}
+
+// OwnedPresets calls fn for every preset under one of the owned separator titles.
+func (d *Doc) OwnedPresets(owned []string, fn func(preset map[string]any)) {
+	own := map[string]bool{}
+	for _, t := range owned {
+		own[t] = true
+	}
+	in := false
+	presets, _ := d.root["presets"].([]any)
+	for _, p := range presets {
+		if isSeparator(p) {
+			in = own[sepTitle(p)]
+			continue
+		}
+		if m, _ := p.(map[string]any); m != nil && in {
+			fn(m)
+		}
+	}
+}
+
+// SetOption sets key in an option block (video_options, gameplay_options, ...). Where
+// DoomRunner stores that block per preset the owned presets are changed; where it is stored
+// globally the global block is.
+func (d *Doc) SetOption(block, key string, val any, owned []string) {
+	group := ""
+	for g, blocks := range storageGroups {
+		for _, b := range blocks {
+			if b == block {
+				group = g
+			}
+		}
+	}
+	if fmt.Sprint(obj(d.root, "options_storage")[group]) == "2" { // stored per preset
+		d.OwnedPresets(owned, func(p map[string]any) {
+			b, _ := p[block].(map[string]any)
+			if b == nil {
+				b = map[string]any{}
+				p[block] = b
+			}
+			b[key] = val
+		})
+		return
+	}
+	b := obj(d.root, block)
+	if b == nil {
+		b = map[string]any{}
+		d.root[block] = b
+	}
+	b[key] = val
+}
+
+// AddPresetArgs appends args to the command line and merges env into the environment of the
+// owned presets.
+func (d *Doc) AddPresetArgs(owned []string, args string, env map[string]string) {
+	d.OwnedPresets(owned, func(p map[string]any) {
+		if a := strings.TrimSpace(args); a != "" {
+			p["additional_args"] = strings.TrimSpace(str(p, "additional_args") + " " + a)
+		}
+		if len(env) > 0 {
+			cur, _ := p["env_vars"].(map[string]any)
+			if cur == nil {
+				cur = map[string]any{}
+				p["env_vars"] = cur
+			}
+			for k, v := range env {
+				cur[k] = v
+			}
+		}
+	})
 }

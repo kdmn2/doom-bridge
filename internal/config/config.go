@@ -21,10 +21,80 @@ type Config struct {
 	CouchDoomPath     string `json:"couchdoom_path"`      // couch-doom program the Open button starts
 	PortLaunchers     bool   `json:"port_launchers"`      // list one couch-doom launcher entry per source port
 	SharedSaves       bool   `json:"shared_saves"`        // true: all maps share the engine's save folder
-	DefaultIWAD       string `json:"default_iwad"`        // IWAD file name used when a map names none; empty = DOOM2.WAD
-	Engine            string `json:"engine"`              // engine name or id for new presets; empty = automatic
-	Listen            string `json:"listen"`              // local UI address
-	Section           string `json:"preset_section"`      // separator title that owns bridge presets
+	Standalone        bool   `json:"standalone"`          // keep doom-bridge's own presets file instead of DoomRunnerPlus's
+	IWADDir           string `json:"iwad_dir"`            // folder with the IWADs (standalone mode)
+	Ports             []Port `json:"ports"`               // source ports (standalone mode and launcher settings)
+	Launch            Launch `json:"launch"`
+	DefaultIWAD       string `json:"default_iwad"`   // IWAD file name used when a map names none; empty = DOOM2.WAD
+	Engine            string `json:"engine"`         // engine name or id for new presets; empty = automatic
+	Listen            string `json:"listen"`         // local UI address
+	Section           string `json:"preset_section"` // separator title that owns bridge presets
+}
+
+// Port is a source port doom-bridge knows about: found on this device or added by hand.
+type Port struct {
+	Name      string `json:"name"`
+	Path      string `json:"path"`
+	Family    string `json:"family"`     // DoomRunner family: ZDoom, PrBoom, MBF, ChocolateDoom, EDGE, KEX
+	ConfigDir string `json:"config_dir"` // the port's own config/data folder, may be empty
+	Hidden    bool   `json:"hidden"`     // not offered as a launcher in couch-doom
+	Args      string `json:"args"`       // extra command line for presets launched with this port
+	Env       string `json:"env"`        // KEY=VALUE pairs separated by spaces
+	Compat    string `json:"compat"`     // compatibility mode number; empty keeps the preset's own
+}
+
+// Launch holds launch settings applied to the launcher files doom-bridge writes. A zero or
+// empty value means "leave what is already there"; a ticked box forces the option on.
+type Launch struct {
+	Prefix       string `json:"prefix"` // command put in front of the port, e.g. "gamemoderun"
+	Args         string `json:"args"`   // extra command line for every launch
+	Env          string `json:"env"`    // KEY=VALUE pairs separated by spaces
+	ResX         int    `json:"res_x"`
+	ResY         int    `json:"res_y"`
+	Monitor      int    `json:"monitor"` // 1-based display number; 0 keeps the default
+	ShowFPS      bool   `json:"show_fps"`
+	PistolStart  bool   `json:"pistol_start"`
+	FastMonsters bool   `json:"fast_monsters"`
+	Respawn      bool   `json:"respawn"`
+	Cheats       bool   `json:"cheats"`
+	NoMonsters   bool   `json:"no_monsters"`
+	NoMusic      bool   `json:"no_music"`
+	NoSFX        bool   `json:"no_sfx"`
+	NoSound      bool   `json:"no_sound"`
+}
+
+// ParseEnv reads "A=1 B=2" into a map; words without "=" are ignored.
+func ParseEnv(text string) map[string]string {
+	out := map[string]string{}
+	for _, w := range strings.Fields(text) {
+		if k, v, ok := strings.Cut(w, "="); ok && k != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// StandalonePath is the presets file doom-bridge keeps itself when DoomRunnerPlus is not used.
+func (c Config) StandalonePath() string {
+	return filepath.Join(c.LibraryDir, "launchers", "doom-bridge.json")
+}
+
+// EffectiveOptionsPath is the options file presets are written to.
+func (c Config) EffectiveOptionsPath() string {
+	if c.Standalone {
+		return c.StandalonePath()
+	}
+	return c.OptionsPath
+}
+
+// PortByName finds a configured port, ignoring case.
+func (c Config) PortByName(name string) *Port {
+	for i := range c.Ports {
+		if strings.EqualFold(c.Ports[i].Name, name) {
+			return &c.Ports[i]
+		}
+	}
+	return nil
 }
 
 // DefaultPath is where the config lives unless --config says otherwise.

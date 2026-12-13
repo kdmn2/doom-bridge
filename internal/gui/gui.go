@@ -25,6 +25,7 @@ import (
 	"doom-bridge/internal/ctl"
 	"doom-bridge/internal/dwm"
 	"doom-bridge/internal/runner"
+	"doom-bridge/internal/standalone"
 	"doom-bridge/internal/update"
 )
 
@@ -33,6 +34,8 @@ type screen int
 const (
 	screenMain screen = iota
 	screenSettings
+	screenPorts
+	screenLaunch
 )
 
 type field struct {
@@ -42,7 +45,7 @@ type field struct {
 	get    func(c ctlCfg) string
 }
 
-type ctlCfg struct{ ServerURL, Engine, DefaultIWAD, LibraryDir, OptionsPath, CouchDoomStateDir, CouchDoomPath string }
+type ctlCfg struct{ ServerURL, Engine, DefaultIWAD, LibraryDir, OptionsPath, CouchDoomStateDir, CouchDoomPath, IWADDir string }
 
 type ui struct {
 	c      *ctl.Controller
@@ -94,7 +97,17 @@ type ui struct {
 	engAuto   string          // engine used when none is chosen
 	engErr    string
 	engChoice widget.Enum // key: engine name, "" = automatic
-	setStatus string
+
+	// settings sub-screens
+	portsNav, launchNav, importBtn, scanBtn, addBtn, screenDone widget.Clickable
+	standalone                                                  widget.Bool
+	portRows                                                    []*portUI
+	portList, launchList                                        widget.List
+	portStatus                                                  string
+	addPath                                                     widget.Editor
+	lPrefix, lArgs, lEnv, lResX, lResY, lMonitor                widget.Editor
+	lBools                                                      [9]widget.Bool
+	setStatus                                                   string
 }
 
 // Run opens the window and blocks until it is closed.
@@ -105,6 +118,9 @@ func Run(c *ctl.Controller) {
 	}
 	u.colList.Axis = layout.Vertical
 	u.setList.Axis = layout.Vertical
+	u.portList.Axis = layout.Vertical
+	u.launchList.Axis = layout.Vertical
+	u.addPath.SingleLine = true
 	u.logList.Axis = layout.Vertical
 	u.logList.ScrollToEnd = true // follow new lines until the user scrolls up
 	u.th = material.NewTheme()
@@ -125,6 +141,7 @@ func Run(c *ctl.Controller) {
 	mk("DoomRunnerPlus options.json", "", func(c ctlCfg) string { return c.OptionsPath })
 	mk("couch-doom state folder (found automatically)", "", func(c ctlCfg) string { return c.CouchDoomStateDir })
 	mk("couch-doom program (found automatically)", "", func(c ctlCfg) string { return c.CouchDoomPath })
+	mk("IWAD folder (standalone mode: the folder with DOOM2.WAD and friends)", "/home/deck/Documents/doom/iwad", func(c ctlCfg) string { return c.IWADDir })
 	u.token.SingleLine = true
 	u.token.Mask = '•'
 	u.loadSettings()
@@ -215,7 +232,8 @@ func (u *ui) dp(v float32) unit.Dp { return unit.Dp(v * u.scale) }
 
 func (u *ui) loadSettings() {
 	cfg := u.c.Config()
-	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir, cfg.CouchDoomPath}
+	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir, cfg.CouchDoomPath, cfg.IWADDir}
+	u.standalone.Value = cfg.Standalone
 	u.sepSaves.Value = !cfg.SharedSaves
 	u.portLaunch.Value = cfg.PortLaunchers
 	for _, f := range u.fields {
@@ -234,7 +252,8 @@ func (u *ui) saveSettings() error {
 	}
 	tok := strings.TrimSpace(u.token.Text())
 	err := u.c.Update(func(c *config.Config) {
-		c.ServerURL, c.Engine, c.DefaultIWAD, c.LibraryDir, c.OptionsPath, c.CouchDoomStateDir, c.CouchDoomPath = vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6]
+		c.ServerURL, c.Engine, c.DefaultIWAD, c.LibraryDir, c.OptionsPath, c.CouchDoomStateDir, c.CouchDoomPath, c.IWADDir = vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6], vals[7]
+		c.Standalone = u.standalone.Value
 		c.SharedSaves = !u.sepSaves.Value
 		c.PortLaunchers = u.portLaunch.Value
 		if tok != "" {
@@ -243,6 +262,9 @@ func (u *ui) saveSettings() error {
 	})
 	if err != nil {
 		return err
+	}
+	if cfg := u.c.Config(); cfg.Standalone && len(cfg.Ports) == 0 {
+		u.c.ScanPorts() // nothing to launch with yet: look on this device
 	}
 	u.detectEngines(u.c.Config().OptionsPath)
 	u.token.SetText("")
@@ -278,14 +300,20 @@ func (u *ui) findPorts() {
 	if path == "" {
 		path = u.c.Config().OptionsPath
 	}
-	added, err := runner.RegisterPorts(path)
+	var added []string
+	var err error
+	if u.c.Config().Standalone {
+		added, err = u.c.ScanPorts()
+	} else {
+		added, err = runner.RegisterPorts(path)
+	}
 	switch {
 	case err != nil:
 		u.setStatus = "Could not add source ports: " + err.Error()
 	case len(added) == 0:
 		u.setStatus = "No new source ports found on this device."
 	default:
-		u.setStatus = "Added to DoomRunnerPlus: " + strings.Join(added, ", ")
+		u.setStatus = "Added: " + strings.Join(added, ", ")
 	}
 	u.detectEngines(path)
 }
@@ -296,8 +324,19 @@ func (u *ui) detectEngines(optionsPath string) {
 		optionsPath = p
 	}
 	u.engines, u.engAuto, u.engErr = nil, "", ""
-	engines, auto, err := runner.DetectEngines(optionsPath)
-	if err != nil {
+	if cfg := u.c.Config(); cfg.Standalone {
+		// doom-bridge's own port list is the source of truth here.
+		u.engines = standalone.Engines(cfg)
+		doc := runner.NewDoc("")
+		doc.SetEngines(u.engines)
+		if id, err := doc.PickEngine(""); err == nil {
+			for _, e := range doc.Engines() {
+				if e.ID == id {
+					u.engAuto = e.Name
+				}
+			}
+		}
+	} else if engines, auto, err := runner.DetectEngines(optionsPath); err != nil {
 		u.engErr = err.Error()
 	} else {
 		u.engines, u.engAuto = engines, auto
@@ -387,8 +426,13 @@ func (u *ui) loop() error {
 			paint.Fill(gtx.Ops, u.th.Palette.Bg)
 			u.handle(gtx)
 			layout.UniformInset(u.dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				if u.screen == screenSettings {
+				switch u.screen {
+				case screenSettings:
 					return u.settingsView(gtx)
+				case screenPorts:
+					return u.portsView(gtx)
+				case screenLaunch:
+					return u.launchView(gtx)
 				}
 				return u.mainView(gtx)
 			})
@@ -398,6 +442,7 @@ func (u *ui) loop() error {
 }
 
 func (u *ui) handle(gtx layout.Context) {
+	u.handleScreens(gtx)
 	for u.settings.Clicked(gtx) {
 		u.loadSettings()
 		u.setStatus = ""
@@ -718,6 +763,24 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 			layout.Rigid(u.label("Writes <download folder>/launchers/<port>.json and lists them under Choose launcher in couch-doom, so you pick the source port there.", muted, 13)),
 		)
 	})
+	rows = append(rows, u.card(u.stack(
+		u.check(&u.standalone, "Don't use DoomRunnerPlus: doom-bridge keeps its own presets file (applies at the next sync)"),
+		u.label("Your ports and IWAD folder come from the Source ports screen and the IWAD folder above. Presets are written to <download folder>/launchers/doom-bridge.json, which couch-doom lists as a launcher.", muted, 13),
+		func(gtx layout.Context) layout.Dimensions {
+			return u.button(gtx, &u.importBtn, "Import ports, IWADs and presets from DoomRunnerPlus", false, true)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.button(gtx, &u.portsNav, "Source ports…", false, true)
+				}),
+				layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.button(gtx, &u.launchNav, "Launch settings…", false, true)
+				}),
+			)
+		},
+	)))
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		label := "API token"
 		if u.tokenSet {

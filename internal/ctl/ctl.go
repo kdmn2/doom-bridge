@@ -14,7 +14,7 @@ import (
 	"doom-bridge/internal/dwm"
 	"doom-bridge/internal/fsutil"
 	"doom-bridge/internal/portlaunch"
-	"doom-bridge/internal/runner"
+	"doom-bridge/internal/standalone"
 	"doom-bridge/internal/state"
 	"doom-bridge/internal/syncer"
 )
@@ -163,7 +163,7 @@ func (c *Controller) Start(selected []string, deleteFiles bool) error {
 // using the groups of the last sync. It returns the engine names written and any note.
 func (c *Controller) UpdateLauncherEntries() (portlaunch.Result, error) {
 	cfg := c.Config()
-	doc, err := runner.Load(cfg.OptionsPath)
+	doc, err := standalone.Open(cfg)
 	if err != nil {
 		return portlaunch.Result{}, err
 	}
@@ -171,5 +171,46 @@ func (c *Controller) UpdateLauncherEntries() (portlaunch.Result, error) {
 	if err != nil {
 		return portlaunch.Result{}, err
 	}
-	return portlaunch.Update(doc, cfg.LibraryDir, cfg.CouchDoomStateDir, append(append([]string{}, st.Groups...), cfg.Section))
+	owned := append(append([]string{}, st.Groups...), cfg.Section)
+	if cfg.Standalone {
+		// The base file is doom-bridge's own: bring its settings up to date too.
+		name := ""
+		if id, err := doc.PickEngine(cfg.Engine); err == nil {
+			for _, e := range doc.Engines() {
+				if e.ID == id {
+					name = e.Name
+				}
+			}
+		}
+		standalone.Finish(doc, cfg, name, owned)
+		if err := doc.Save(); err != nil {
+			return portlaunch.Result{}, err
+		}
+	}
+	return portlaunch.Update(doc, cfg, owned)
+}
+
+// ScanPorts looks for source ports on this device and adds the new ones to the list.
+func (c *Controller) ScanPorts() ([]string, error) {
+	cfg, added := standalone.Scan(c.Config())
+	return added, c.Update(func(n *config.Config) { n.Ports = cfg.Ports })
+}
+
+// AddPort adds a source port program by path.
+func (c *Controller) AddPort(path string) error {
+	cfg, err := standalone.AddPort(c.Config(), path)
+	if err != nil {
+		return err
+	}
+	return c.Update(func(n *config.Config) { n.Ports = cfg.Ports })
+}
+
+// ImportFromDoomRunner copies the ports, IWAD folder and presets of DoomRunnerPlus's options
+// file into doom-bridge's own settings and presets file.
+func (c *Controller) ImportFromDoomRunner() error {
+	cfg, err := standalone.Import(c.Config())
+	if err != nil {
+		return err
+	}
+	return c.Update(func(n *config.Config) { n.Ports, n.IWADDir = cfg.Ports, cfg.IWADDir })
 }

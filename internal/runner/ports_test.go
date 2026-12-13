@@ -52,3 +52,40 @@ func TestScanAndAddPorts(t *testing.T) {
 		t.Fatalf("second add = %v", again)
 	}
 }
+
+func TestGuessFamilyAndIDs(t *testing.T) {
+	for name, want := range map[string]string{"uzdoom": "ZDoom", "Woof-14.0.AppImage": "MBF", "crispy-doom": "ChocolateDoom", "dsda-doom": "PrBoom", "edge-classic": "EDGE", "mystery": ""} {
+		if got := GuessFamily(name); got != want {
+			t.Errorf("GuessFamily(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if EngineID("UZDoom") != EngineID("uzdoom") || len(EngineID("x")) != 8 {
+		t.Fatal("EngineID")
+	}
+}
+
+func TestNewDocOptions(t *testing.T) {
+	d := NewDoc(filepath.Join(t.TempDir(), "o.json"))
+	d.SetEngines([]Engine{{Name: "uzdoom", Path: "/p", Family: "ZDoom"}})
+	d.root["presets"] = []any{map[string]any{"separator": true, "name": "--- G ---"}, map[string]any{"name": "A", "additional_args": "-x"}}
+	d.SetOption("video_options", "resolution_x", 640, []string{"G"})
+	if v := obj(d.root, "video_options"); v["resolution_x"] != 640 {
+		t.Fatalf("global option not set: %v", v)
+	}
+	d.root["options_storage"] = map[string]any{"video_opts": 2}
+	d.SetOption("video_options", "resolution_y", 480, []string{"G"})
+	p := d.root["presets"].([]any)[1].(map[string]any)
+	if p["video_options"].(map[string]any)["resolution_y"] != 480 {
+		t.Fatalf("per-preset option not set: %v", p)
+	}
+	d.AddPresetArgs([]string{"G"}, "-y", map[string]string{"A": "1"})
+	if p["additional_args"] != "-x -y" || p["env_vars"].(map[string]any)["A"] != "1" {
+		t.Fatalf("args/env: %v", p)
+	}
+	if err := d.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(d.Path); err != nil {
+		t.Fatal(err)
+	}
+}

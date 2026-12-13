@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"doom-bridge/internal/config"
 	"doom-bridge/internal/runner"
 )
 
@@ -52,7 +53,7 @@ func TestUpdateWritesPerEngineCopies(t *testing.T) {
 	os.WriteFile(filepath.Join(lib, "launchers", "oldlayout", "options.json"), []byte("{}"), 0o644)
 	os.WriteFile(filepath.Join(lib, "launchers", "stale.json"), []byte("{}"), 0o644)
 
-	res, err := Update(doc, lib, state, []string{"Deck"})
+	res, err := Update(doc, config.Config{LibraryDir: lib, CouchDoomStateDir: state}, []string{"Deck"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,12 +92,12 @@ func TestUpdateWritesPerEngineCopies(t *testing.T) {
 func TestRelativePathsRefused(t *testing.T) {
 	dir := t.TempDir()
 	doc, _ := runner.Load(writeOptions(t, dir, false, nil))
-	if _, err := Update(doc, filepath.Join(dir, "lib"), "", nil); err == nil {
+	if _, err := Update(doc, config.Config{LibraryDir: filepath.Join(dir, "lib")}, nil); err == nil {
 		t.Fatal("expected an error for relative paths")
 	}
 }
 
-func TestUnavailable(t *testing.T) {
+func TestProgramProblem(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "ok")
 	os.WriteFile(exe, []byte("x"), 0o755)
@@ -107,9 +108,47 @@ func TestUnavailable(t *testing.T) {
 	for path, wantSub := range map[string]string{
 		exe: "", "": "no program", plain: "not executable", dir: "folder", link: "not found", filepath.Join(dir, "x"): "not found",
 	} {
-		got := unavailable(path)
+		got := runner.ProgramProblem(path)
 		if (wantSub == "") != (got == "") || !strings.Contains(got, wantSub) {
-			t.Errorf("unavailable(%q) = %q, want %q", path, got, wantSub)
+			t.Errorf("ProgramProblem(%q) = %q, want %q", path, got, wantSub)
 		}
+	}
+}
+
+func TestApplyOverridesPerPort(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "uzdoom")
+	os.WriteFile(exe, []byte("x"), 0o755)
+	doc, _ := runner.Load(writeOptions(t, dir, true, map[string]string{"uzdoom": exe, "dsda-doom": exe, "gone": exe}))
+	cfg := config.Config{
+		LibraryDir: filepath.Join(dir, "lib"),
+		Launch:     config.Launch{ResX: 1280, FastMonsters: true, Env: "A=1"},
+		Ports: []config.Port{
+			{Name: "uzdoom", Args: "+x 1", Compat: "3"},
+			{Name: "dsda-doom", Hidden: true},
+		},
+	}
+	res, err := Update(doc, cfg, []string{"Deck"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Written) != 2 { // uzdoom and gone; dsda-doom is hidden
+		t.Fatalf("written = %v", res.Written)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.LibraryDir, "launchers", "dsda-doom.json")); err == nil {
+		t.Fatal("hidden port got a launcher")
+	}
+	var got map[string]any
+	b, _ := os.ReadFile(filepath.Join(cfg.LibraryDir, "launchers", "uzdoom.json"))
+	json.Unmarshal(b, &got)
+	preset := got["presets"].([]any)[2].(map[string]any)
+	if preset["additional_args"] != "+x 1" {
+		t.Fatalf("args: %v", preset)
+	}
+	if got["video_options"].(map[string]any)["resolution_x"] != float64(1280) || got["compatibility_options"].(map[string]any)["compat_mode"] != float64(3) {
+		t.Fatalf("options: %v %v", got["video_options"], got["compatibility_options"])
+	}
+	if got["global_options"].(map[string]any)["env_vars"].(map[string]any)["A"] != "1" {
+		t.Fatalf("global env: %v", got["global_options"])
 	}
 }

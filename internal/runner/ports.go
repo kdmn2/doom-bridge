@@ -37,6 +37,15 @@ var knownPorts = []knownPort{
 	// DoomRunner has no Helion family (its families: ZDoom, ChocolateDoom, PrBoom, MBF, EDGE, KEX),
 	// and an unknown one makes couch-doom use Chocolate Doom's "-merge". PrBoom passes "-file".
 	// The config folder is an unverified guess.
+	// Families as DoomRunner (and couch-doom) know them.
+	port("vkdoom", "ZDoom", `vkdoom`, ".config/vkdoom"),
+	port("zandronum", "ZDoom", `zandronum`, ".config/zandronum"),
+	port("cherry-doom", "MBF", `cherry-doom`, ".local/share/cherry-doom"),
+	port("eternity", "MBF", `eternity`, ".local/share/eternity"),
+	port("chocolate-doom", "ChocolateDoom", `chocolate-doom`, ".local/share/chocolate-doom"),
+	port("crispy-doom", "ChocolateDoom", `crispy-doom`, ".local/share/crispy-doom"),
+	port("doomretro", "ChocolateDoom", `doomretro`, ".config/doomretro"),
+	port("edge-classic", "EDGE", `edge-classic`, ".local/share/edge-classic"),
 	port("helion", "PrBoom", `helion`, ".config/helion"),
 }
 
@@ -153,4 +162,48 @@ func RegisterPorts(path string) ([]string, error) {
 		return nil, nil
 	}
 	return added, doc.Save()
+}
+
+// Families are DoomRunner's engine families, which decide the command-line flags used.
+var Families = []string{"ZDoom", "PrBoom", "MBF", "ChocolateDoom", "EDGE", "KEX"}
+
+// GuessFamily returns the family of a known port from its program or display name, or "".
+func GuessFamily(name string) string {
+	base := strings.ToLower(strings.TrimSuffix(filepath.Base(name), filepath.Ext(name)))
+	for _, kp := range knownPorts {
+		if kp.File.MatchString(base) {
+			return kp.Family
+		}
+	}
+	return ""
+}
+
+// ConfigDirFor returns where a known port keeps its config below home, or "".
+func ConfigDirFor(home, name string) string {
+	base := strings.ToLower(strings.TrimSuffix(filepath.Base(name), filepath.Ext(name)))
+	for _, kp := range knownPorts {
+		if kp.File.MatchString(base) {
+			return filepath.Join(home, kp.Dir)
+		}
+	}
+	return ""
+}
+
+// ProgramProblem says why the program at path cannot be started as a source port, or "" if it can.
+func ProgramProblem(path string) string {
+	if path == "" {
+		return "no program set"
+	}
+	info, err := os.Stat(path) // follows symlinks, so a dangling link is "not found"
+	switch {
+	case err != nil:
+		return "not found at " + path
+	case info.IsDir():
+		return path + " is a folder, not a program"
+	case !info.Mode().IsRegular():
+		return path + " is not a program"
+	case info.Mode().Perm()&0o111 == 0:
+		return path + " is not executable"
+	}
+	return ""
 }
