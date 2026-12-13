@@ -21,6 +21,7 @@ import (
 	"doom-bridge/internal/config"
 	"doom-bridge/internal/ctl"
 	"doom-bridge/internal/dwm"
+	"doom-bridge/internal/update"
 )
 
 type screen int
@@ -52,10 +53,19 @@ type ui struct {
 	colsErr   string
 	loading   bool
 	colList   widget.List
+	logList   widget.List
 	allBtn    widget.Clickable
 	noneBtn   widget.Clickable
 	reloadBtn widget.Clickable
 	delFiles  widget.Bool
+
+	// self-update
+	upd      *update.Release // newer release offered, nil if none
+	updBusy  bool
+	updDone  int64
+	updErr   string
+	updBtn   widget.Clickable
+	laterBtn widget.Clickable
 
 	// actions
 	syncBtn   widget.Clickable
@@ -81,6 +91,8 @@ func Run(c *ctl.Controller) {
 	}
 	u.colList.Axis = layout.Vertical
 	u.setList.Axis = layout.Vertical
+	u.logList.Axis = layout.Vertical
+	u.logList.ScrollToEnd = true // follow new lines until the user scrolls up
 	u.th = material.NewTheme()
 	u.th.Palette = material.Palette{
 		Bg: color.NRGBA{R: 0x17, G: 0x17, B: 0x1a, A: 0xff}, Fg: color.NRGBA{R: 0xec, G: 0xec, B: 0xf0, A: 0xff},
@@ -106,6 +118,7 @@ func Run(c *ctl.Controller) {
 		u.w = new(app.Window)
 		u.w.Option(app.Title("Doom Bridge"), app.Size(unit.Dp(1100), unit.Dp(700)))
 		c.OnChange = func() { u.w.Invalidate() }
+		u.checkUpdate()
 		cfg := c.Config()
 		if cfg.ServerURL == "" || cfg.Token == "" {
 			u.screen = screenSettings
@@ -118,6 +131,69 @@ func Run(c *ctl.Controller) {
 		os.Exit(0)
 	}()
 	app.Main()
+}
+
+// checkUpdate looks for a newer release in the background and offers it on the main screen.
+func (u *ui) checkUpdate() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		rel, err := update.Check(ctx, update.Version)
+		if err != nil || rel == nil {
+			return // offline or no release: stay quiet
+		}
+		pending <- func() { u.upd = rel }
+		u.w.Invalidate()
+	}()
+}
+
+// installUpdate downloads and installs the offered release, then restarts into it.
+func (u *ui) installUpdate() {
+	rel := u.upd
+	u.updBusy, u.updErr, u.updDone = true, "", 0
+	go func() {
+		err := update.Apply(context.Background(), rel, func(n int64) {
+			pending <- func() { u.updDone = n }
+			u.w.Invalidate()
+		})
+		if err == nil {
+			err = update.Restart() // only returns on failure
+		}
+		pending <- func() { u.updBusy, u.updErr = false, "Update failed: "+err.Error() }
+		u.w.Invalidate()
+	}()
+}
+
+func (u *ui) updateBanner(gtx layout.Context, running bool) layout.Dimensions {
+	if u.upd == nil {
+		return layout.Dimensions{}
+	}
+	return layout.Inset{Bottom: u.dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		msg := fmt.Sprintf("New version %s available (you have %s). Update now?", u.upd.Tag, update.Version)
+		switch {
+		case u.updBusy:
+			msg = fmt.Sprintf("Downloading %s… %s of %s", u.upd.Tag, fmtBytes(u.updDone), fmtBytes(u.upd.Size))
+		case u.updErr != "":
+			msg = u.updErr
+		}
+		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, u.label(msg, green, 16)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if u.updBusy {
+					return layout.Dimensions{}
+				}
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.button(gtx, &u.updBtn, "Update", true, !running)
+					}),
+					layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.button(gtx, &u.laterBtn, "Later", false, true)
+					}),
+				)
+			}),
+		)
+	})
 }
 
 func (u *ui) dp(v float32) unit.Dp { return unit.Dp(v * u.scale) }
@@ -254,6 +330,14 @@ func (u *ui) handle(gtx layout.Context) {
 			u.tokenSet = u.c.Config().Token != ""
 		}
 	}
+	for u.updBtn.Clicked(gtx) {
+		if u.upd != nil && !u.updBusy && !u.c.Job().Running {
+			u.installUpdate()
+		}
+	}
+	for u.laterBtn.Clicked(gtx) {
+		u.upd, u.updErr = nil, ""
+	}
 	for u.allBtn.Clicked(gtx) {
 		for _, b := range u.checks {
 			b.Value = true
@@ -328,6 +412,7 @@ func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
 				}))
 		}),
 		layout.Rigid(gap),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.updateBanner(gtx, job.Running) }),
 		layout.Rigid(u.label("Pick the collections to keep on this device, then press Download / Sync.", muted, 15)),
 		layout.Rigid(gap),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.collectionList(gtx, job.Running) }),
@@ -399,21 +484,32 @@ func (u *ui) statusLine(job ctl.Job) layout.Widget {
 	return func(layout.Context) layout.Dimensions { return layout.Dimensions{} }
 }
 
+// list returns a list style with a wide, high-contrast scrollbar that is easy
+// to grab with a finger.
+func (u *ui) list(state *widget.List) material.ListStyle {
+	l := material.List(u.th, state)
+	l.Track.MajorPadding = u.dp(2)
+	l.Track.MinorPadding = u.dp(3)
+	l.Track.Color = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x22}
+	l.Indicator.MinorWidth = u.dp(26)
+	l.Indicator.CornerRadius = u.dp(13)
+	l.Indicator.MajorMinLen = u.dp(64)
+	l.Indicator.Color = color.NRGBA{R: 0xec, G: 0xec, B: 0xf0, A: 0xa0}
+	l.Indicator.HoverColor = color.NRGBA{R: 0xec, G: 0xec, B: 0xf0, A: 0xd0}
+	return l
+}
+
 func (u *ui) logView(gtx layout.Context, job ctl.Job) layout.Dimensions {
 	if len(job.Log) == 0 {
 		return layout.Dimensions{}
 	}
 	lines := job.Log
-	if len(lines) > 6 {
-		lines = lines[len(lines)-6:]
-	}
 	return layout.Inset{Top: u.dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		children := make([]layout.FlexChild, len(lines))
-		for i, l := range lines {
-			l := l
-			children[i] = layout.Rigid(u.label(l, muted, 13))
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		h := gtx.Dp(u.dp(150))
+		gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
+		return u.list(&u.logList).Layout(gtx, len(lines), func(gtx layout.Context, i int) layout.Dimensions {
+			return u.label(lines[i], muted, 13)(gtx)
+		})
 	})
 }
 
@@ -429,7 +525,7 @@ func (u *ui) collectionList(gtx layout.Context, busy bool) layout.Dimensions {
 	if busy {
 		gtx = gtx.Disabled()
 	}
-	return material.List(u.th, &u.colList).Layout(gtx, len(u.cols), func(gtx layout.Context, i int) layout.Dimensions {
+	return u.list(&u.colList).Layout(gtx, len(u.cols), func(gtx layout.Context, i int) layout.Dimensions {
 		col := u.cols[i]
 		b := u.checks[col.CollectionID]
 		plural := "s"
@@ -479,7 +575,7 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 			layout.Flexed(1, u.label(u.setStatus, muted, 15)),
 		)
 	})
-	return material.List(u.th, &u.setList).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+	return u.list(&u.setList).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		return layout.Inset{Bottom: u.dp(12)}.Layout(gtx, rows[i])
 	})
 }

@@ -27,6 +27,14 @@ so doom-bridge refuses to run while it is open.
 Settings live in `~/.config/doom-bridge/config.json` (mode 0600, holds the token); sync
 state in `~/.local/share/doom-bridge/state.json`.
 
+## Updates
+
+On start the window checks the latest GitHub release of `kdmn2/doom-bridge`; if it is newer than
+the running build it shows a banner with **Update** / **Later**. Update downloads the
+`doom-bridge-linux-amd64` asset, verifies its SHA-256 against the release's digest, replaces the
+binary in place and restarts. Builds without a version (`dev`, the default) never check.
+Publish a version with `scripts/release.sh v1.2.3` (needs `gh` and Docker; the repo must be public).
+
 ## What a sync does
 
 1. Reads the chosen collections and each package's latest release (the one an admin selected

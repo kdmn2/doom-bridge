@@ -1,0 +1,194 @@
+// Package update checks GitHub Releases for a newer doom-bridge and replaces the running binary.
+package update
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+// Version is the running build's version ("v1.2.3"); set at build time with
+// -ldflags "-X doom-bridge/internal/update.Version=v1.2.3". "dev" disables update checks.
+var Version = "dev"
+
+const (
+	// AssetName is the release asset holding the Linux x86-64 binary.
+	AssetName = "doom-bridge-linux-amd64"
+	apiURL    = "https://api.github.com/repos/kdmn2/doom-bridge/releases/latest"
+)
+
+// Release describes a published version newer than the running one.
+type Release struct {
+	Tag    string
+	URL    string // download URL of the binary
+	SHA256 string // hex digest to verify the download against
+	Size   int64
+}
+
+type ghRelease struct {
+	Tag    string `json:"tag_name"`
+	Draft  bool   `json:"draft"`
+	Pre    bool   `json:"prerelease"`
+	Assets []struct {
+		Name   string `json:"name"`
+		URL    string `json:"browser_download_url"`
+		Size   int64  `json:"size"`
+		Digest string `json:"digest"` // "sha256:<hex>"
+	} `json:"assets"`
+}
+
+// Check returns the latest release if it is newer than current, or nil if not.
+func Check(ctx context.Context, current string) (*Release, error) {
+	return check(ctx, http.DefaultClient, apiURL, current)
+}
+
+func check(ctx context.Context, hc *http.Client, url, current string) (*Release, error) {
+	if _, ok := parse(current); !ok {
+		return nil, nil // dev build
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil // no releases yet
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("update check: %s", resp.Status)
+	}
+	var r ghRelease
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&r); err != nil {
+		return nil, err
+	}
+	if r.Draft || r.Pre || !newer(r.Tag, current) {
+		return nil, nil
+	}
+	for _, a := range r.Assets {
+		if a.Name != AssetName {
+			continue
+		}
+		sum := strings.TrimPrefix(a.Digest, "sha256:")
+		if len(sum) != 64 {
+			return nil, errors.New("update check: release asset has no sha256 digest")
+		}
+		return &Release{Tag: r.Tag, URL: a.URL, SHA256: strings.ToLower(sum), Size: a.Size}, nil
+	}
+	return nil, nil
+}
+
+// Apply downloads rel, verifies it and atomically replaces the running executable.
+// progress (may be nil) receives bytes downloaded so far.
+func Apply(ctx context.Context, rel *Release, progress func(int64)) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		return err
+	}
+	return apply(ctx, http.DefaultClient, rel, exe, progress)
+}
+
+func apply(ctx context.Context, hc *http.Client, rel *Release, exe string, progress func(int64)) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, rel.URL, nil)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("download: %s", resp.Status)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(exe), ".doom-bridge-update-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // no-op after a successful rename
+	h := sha256.New()
+	var n int64
+	buf := make([]byte, 64<<10)
+	for {
+		k, rerr := resp.Body.Read(buf)
+		if k > 0 {
+			h.Write(buf[:k])
+			if _, err := tmp.Write(buf[:k]); err != nil {
+				tmp.Close()
+				return err
+			}
+			n += int64(k)
+			if progress != nil {
+				progress(n)
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			tmp.Close()
+			return rerr
+		}
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != rel.SHA256 {
+		return fmt.Errorf("download corrupt: sha256 %s, expected %s", got, rel.SHA256)
+	}
+	if err := os.Chmod(tmp.Name(), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), exe) // atomic; the running process keeps its old inode
+}
+
+// Restart replaces the current process with the (updated) executable and the same arguments.
+func Restart() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(exe, os.Args, os.Environ())
+}
+
+// newer reports whether tag is a higher version than current.
+func newer(tag, current string) bool {
+	a, ok1 := parse(tag)
+	b, ok2 := parse(current)
+	if !ok1 || !ok2 {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] > b[i]
+		}
+	}
+	return false
+}
+
+func parse(v string) ([3]int, bool) {
+	var out [3]int
+	parts := strings.Split(strings.TrimPrefix(v, "v"), ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}

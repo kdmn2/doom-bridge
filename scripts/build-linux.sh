@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
-# Builds doom-bridge for SteamOS/Linux x86-64 inside an old-glibc Debian container, so the
+# Builds doom-bridge for SteamOS/Linux x86-64 inside an recent Debian (trixie) container, so the
 # binary runs on the Deck regardless of how new this machine's libc is.
-# Usage: scripts/build-linux.sh [package]   (default ./cmd/doom-bridge) -> dist/<name>
+# Usage: [VERSION=v1.2.3] scripts/build-linux.sh [package]   (default ./cmd/doom-bridge) -> dist/<name>
+# VERSION is stamped into the binary for the self-updater; unset builds are "dev" and never check for updates.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 pkg="${1:-./cmd/doom-bridge}"
+version="${VERSION:-dev}"
 out="dist/$(basename "$pkg")"
 mkdir -p dist
 docker run --rm -v "$PWD":/src -w /src \
   -v doom-bridge-gocache:/root/.cache/go-build -v doom-bridge-gomod:/go/pkg/mod \
-  -e CGO_ENABLED=1 golang:1.24-bookworm bash -euc '
+  -e CGO_ENABLED=1 golang:1.26-trixie bash -euc '
     if ! dpkg -s libx11-dev >/dev/null 2>&1; then
       apt-get update -qq
       apt-get install -y -qq --no-install-recommends pkg-config libx11-dev libxcursor-dev libxkbcommon-dev \
         libxkbcommon-x11-dev libegl1-mesa-dev libgles2-mesa-dev libvulkan-dev libx11-xcb-dev libxfixes-dev libxrandr-dev libxi-dev >/dev/null
     fi
-    go build -buildvcs=false -trimpath -ldflags="-s -w" -tags nowayland -o '"$out"' '"$pkg"'
+    go build -buildvcs=false -trimpath -ldflags="-s -w -X doom-bridge/internal/update.Version='"$version"'" -tags nowayland -o '"$out"' '"$pkg"'
     chown '"$(id -u):$(id -g)"' '"$out"'
   '
 echo "built $out"; ldd "$out" 2>/dev/null | awk '{print "  needs", $1}' | sort -u || true
