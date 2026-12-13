@@ -73,6 +73,9 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 		return nil, err
 	}
 
+	if d.Client.OnWait == nil {
+		d.Client.OnWait = func(m string) { d.logf("%s", m) }
+	}
 	d.logf("Reading collections from the server")
 	cols, err := d.Client.Collections(ctx)
 	if err != nil {

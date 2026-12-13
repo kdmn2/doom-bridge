@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,6 +17,67 @@ type Client struct {
 	Base  string
 	Token string
 	HTTP  *http.Client
+	// OnWait, if set, is told when a request is being retried after a 429, so it can be shown.
+	OnWait func(msg string)
+}
+
+const (
+	maxRetries = 8
+	maxWait    = 90 * time.Second
+)
+
+var minWait = time.Second // shortest pause before a retry; lowered by tests
+
+// do sends the request, retrying when the server answers 429 (rate limited) after the delay it
+// indicates in Retry-After (falling back to exponential backoff). mk builds a fresh request for
+// the attempt's context. timeout (0 = none) bounds each attempt including reading the body; the
+// caller must call the returned cancel when done with the response. Waiting between attempts
+// is not counted against the timeout.
+func (c *Client) do(ctx context.Context, timeout time.Duration, mk func(context.Context) (*http.Request, error)) (*http.Response, context.CancelFunc, error) {
+	for attempt := 0; ; attempt++ {
+		var actx context.Context
+		var cancel context.CancelFunc
+		if timeout > 0 {
+			actx, cancel = context.WithTimeout(ctx, timeout)
+		} else {
+			actx, cancel = context.WithCancel(ctx)
+		}
+		req, err := mk(actx)
+		if err != nil {
+			cancel()
+			return nil, nil, err
+		}
+		resp, err := c.HTTP.Do(req)
+		if err != nil {
+			cancel()
+			return nil, nil, err
+		}
+		if resp.StatusCode != http.StatusTooManyRequests || attempt >= maxRetries {
+			return resp, cancel, nil
+		}
+		wait := retryAfter(resp.Header.Get("Retry-After"), attempt)
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 8192))
+		resp.Body.Close()
+		cancel()
+		if c.OnWait != nil {
+			c.OnWait(fmt.Sprintf("Server is rate limiting; waiting %ds before retrying", int((wait+time.Second-1)/time.Second)))
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	}
+}
+
+func retryAfter(h string, attempt int) time.Duration {
+	wait := time.Duration(1<<min(attempt, 6)) * time.Second // 1s, 2s, 4s, ...
+	if n, err := strconv.ParseFloat(strings.TrimSpace(h), 64); err == nil && n >= 0 {
+		wait = time.Duration(n * float64(time.Second))
+	} else if t, err := http.ParseTime(h); err == nil {
+		wait = time.Until(t)
+	}
+	return min(max(wait, minWait), maxWait)
 }
 
 func New(base, token string) *Client {
@@ -114,16 +176,13 @@ func apiError(resp *http.Response) error {
 }
 
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	resp, cancel, err := c.do(ctx, 60*time.Second, func(ctx context.Context) (*http.Request, error) {
+		return c.newRequest(ctx, path, q)
+	})
+	if err != nil {
+		return err
+	}
 	defer cancel()
-	req, err := c.newRequest(ctx, path, q)
-	if err != nil {
-		return err
-	}
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return apiError(resp)
@@ -222,24 +281,39 @@ func (c *Client) Manifest(ctx context.Context, releaseID string) (*Manifest, err
 // OpenFile starts a download of fileID at offset; the caller closes the body.
 // The returned bool is true when the server honoured the offset (206).
 func (c *Client) OpenFile(ctx context.Context, fileID string, offset int64) (io.ReadCloser, bool, error) {
-	req, err := c.newRequest(ctx, "/files/"+url.PathEscape(fileID), nil)
-	if err != nil {
-		return nil, false, err
-	}
-	req.Header.Del("Accept")
-	if offset > 0 {
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
-	}
-	resp, err := c.HTTP.Do(req)
+	resp, cancel, err := c.do(ctx, 0, func(ctx context.Context) (*http.Request, error) {
+		req, err := c.newRequest(ctx, "/files/"+url.PathEscape(fileID), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Del("Accept")
+		if offset > 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+		}
+		return req, nil
+	})
 	if err != nil {
 		return nil, false, err
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:
-		return resp.Body, false, nil
+		return &cancelCloser{resp.Body, cancel}, false, nil
 	case http.StatusPartialContent:
-		return resp.Body, true, nil
+		return &cancelCloser{resp.Body, cancel}, true, nil
 	}
+	defer cancel()
 	defer resp.Body.Close()
 	return nil, false, apiError(resp)
+}
+
+// cancelCloser releases the request context when the body is closed.
+type cancelCloser struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c *cancelCloser) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
 }
