@@ -59,6 +59,9 @@ func Update(doc *runner.Doc, cfg config.Config, ownedTitles []string) (Result, e
 		file := filepath.Join(root, name)
 		variant := doc.WithEngine(e.ID, ownedTitles)
 		Apply(variant, cfg, port, ownedTitles)
+		if !cfg.SharedSaves {
+			variant.PortSaveDirs(e.Name, filepath.Join(libraryDir, "saves"), ownedTitles)
+		}
 		if err := variant.WriteCopy(file); err != nil {
 			return res, err
 		}

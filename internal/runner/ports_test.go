@@ -73,3 +73,26 @@ func TestNewDocOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPortSaveDirs(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "saves")
+	pre := map[string]any{"name": "A", "alternative_paths": map[string]any{"save_dir": filepath.Join(root, "p1")}}
+	other := map[string]any{"name": "B", "alternative_paths": map[string]any{"save_dir": "/elsewhere"}}
+	d := NewDoc("")
+	d.root["presets"] = []any{map[string]any{"separator": true, "name": "--- G ---"}, pre, other}
+	get := func() string { return pre["alternative_paths"].(map[string]any)["save_dir"].(string) }
+	d.PortSaveDirs("uzdoom", root, []string{"G"})
+	if get() != filepath.Join(root, "p1", "uzdoom") {
+		t.Fatalf("got %s", get())
+	}
+	d.PortSaveDirs("dsda-doom", root, []string{"G"}) // switching port stays one level deep
+	if get() != filepath.Join(root, "p1", "dsda-doom") {
+		t.Fatalf("got %s", get())
+	}
+	if st, err := os.Stat(get()); err != nil || !st.IsDir() {
+		t.Fatal("folder not created")
+	}
+	if other["alternative_paths"].(map[string]any)["save_dir"] != "/elsewhere" {
+		t.Fatal("foreign save dir changed")
+	}
+}

@@ -176,7 +176,7 @@ func TestSyncEndToEnd(t *testing.T) {
 		t.Fatalf("group separator should carry the collection name: %v", sep)
 	}
 	p := presets[2].(map[string]any)
-	wantSaves := filepath.Join(d.Cfg.LibraryDir, "saves", "p1")
+	wantSaves := filepath.Join(d.Cfg.LibraryDir, "saves", "p1", "UZDoom") // one folder per source port
 	if got := p["alternative_paths"].(map[string]any)["save_dir"]; got != wantSaves {
 		t.Fatalf("save_dir = %v, want %s", got, wantSaves)
 	}
