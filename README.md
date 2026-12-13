@@ -55,8 +55,9 @@ that port. All of them are listed in the `[added_launchers]` section of couch-do
 couch-doom shows one row per port; couch-doom labels each "DoomRunner" and the file name under it says which
 port. They are rebuilt at every sync. Close couch-doom first; it rewrites its settings on exit.
 
-- **Source ports** screen (Settings): scan this device, add a program by path, choose its family, hide it
-  from couch-doom, and give it extra arguments, environment variables and a compatibility mode. Only
+- **Source ports** screen (Settings): scan this device, add a program by path, choose its family, tick which
+  ports get their own couch-doom launcher (unticked ports' `.json` files are deleted; **Apply now** does it
+  immediately), and give it extra arguments, environment variables and a compatibility mode. Only
   programs that exist and are executable are listed and used; scanning also drops entries that are gone
   and ignores data files (`.ini`, `.pk3`, ...) on file systems that mark everything executable.
 - **IWAD folder** setting: the folder with DOOM2.WAD and friends.

@@ -148,6 +148,34 @@ func (u *ui) handleScreens(gtx layout.Context) {
 				i--
 			}
 		}
+		for u.allPorts.Clicked(gtx) {
+			for _, r := range u.portRows {
+				r.show.Value = true
+			}
+		}
+		for u.noPorts.Clicked(gtx) {
+			for _, r := range u.portRows {
+				r.show.Value = false
+			}
+		}
+		for u.applyPorts.Clicked(gtx) {
+			if err := u.savePorts(); err != nil {
+				u.portStatus = "Could not save: " + err.Error()
+				continue
+			}
+			r, err := u.c.UpdateLauncherEntries()
+			switch {
+			case err != nil:
+				u.portStatus = "Could not update launchers: " + err.Error()
+			case r.Note != "":
+				u.portStatus = r.Note
+			default:
+				u.portStatus = "Launchers now: " + strings.Join(r.Written, ", ")
+				if len(r.Removed) > 0 {
+					u.portStatus += ". Deleted: " + strings.Join(r.Removed, ", ")
+				}
+			}
+		}
 		for u.scanBtn.Clicked(gtx) {
 			if err := u.savePorts(); err != nil {
 				u.portStatus = "Could not save: " + err.Error()
@@ -252,13 +280,26 @@ func (u *ui) doneRow(status string) layout.Widget {
 func (u *ui) portsView(gtx layout.Context) layout.Dimensions {
 	rows := []layout.Widget{
 		u.label("Source ports", u.th.Palette.Fg, 26),
-		u.label("The ports doom-bridge offers. Untick one to hide it from couch-doom's launcher list. Arguments, environment and compatibility mode are added to presets launched with that port.", muted, 14),
+		u.label("Only ports that exist on this device and are executable are listed. Tick the ones that should get their own entry under Choose launcher in couch-doom; the launcher files (<download folder>/launchers/<port>.json) of unticked ports are deleted. Arguments, environment and compatibility mode are added to presets launched with that port.", muted, 14),
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.button(gtx, &u.allPorts, "Tick all", false, true) }),
+				layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.button(gtx, &u.noPorts, "Untick all", false, true)
+				}),
+				layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.button(gtx, &u.applyPorts, "Apply now (create / delete launcher files)", true, true)
+				}),
+			)
+		},
 	}
 	for _, r := range u.portRows {
 		r := r
 		head := func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, u.check(&r.show, r.port.Name+"  (shown in couch-doom)")),
+				layout.Flexed(1, u.check(&r.show, r.port.Name+"  (own launcher in couch-doom)")),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.button(gtx, &r.famBtn, "Family: "+r.family, false, true)
 				}),

@@ -98,6 +98,7 @@ type ui struct {
 
 	// settings sub-screens
 	portsNav, launchNav, importBtn, scanBtn, addBtn, screenDone widget.Clickable
+	allPorts, noPorts, applyPorts                               widget.Clickable
 	portRows                                                    []*portUI
 	portList, launchList                                        widget.List
 	portStatus                                                  string
