@@ -5,10 +5,14 @@ package ctl
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 
 	"doom-bridge/internal/config"
+	"doom-bridge/internal/couchdoom"
 	"doom-bridge/internal/dwm"
+	"doom-bridge/internal/fsutil"
 	"doom-bridge/internal/state"
 	"doom-bridge/internal/syncer"
 )
@@ -132,6 +136,9 @@ func (c *Controller) Start(selected []string, deleteFiles bool) error {
 		defer cancel()
 		deps := syncer.Deps{
 			Cfg: &cfg, Client: dwm.New(cfg.ServerURL, cfg.Token), State: st, DeleteFiles: deleteFiles,
+			LocateCouchDoom: func() (string, string) {
+				return couchdoom.Locate(fsutil.Home(), filepath.SplitList(os.Getenv("PATH")))
+			},
 			Log:      func(m string) { c.mutate(func(j *Job) { j.Log = append(j.Log, m) }) },
 			Progress: func(n int64) { c.mutate(func(j *Job) { j.Done += n }) },
 			Total:    func(n int64) { c.mutate(func(j *Job) { j.Total = n }) },

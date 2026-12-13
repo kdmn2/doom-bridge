@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -20,14 +21,17 @@ import (
 
 // Deps are the pieces a sync needs; tests replace the function fields.
 type Deps struct {
-	Cfg         *config.Config
-	Client      *dwm.Client
-	State       *state.State
-	Log         func(string)
-	Progress    func(delta int64) // bytes downloaded since the last call
-	Total       func(total int64) // total bytes the sync will fetch at most
-	IsRunning   func() bool       // DoomRunner process check
-	DeleteFiles bool              // remove library files of packages no longer wanted
+	Cfg    *config.Config
+	Client *dwm.Client
+	State  *state.State
+	Log    func(string)
+	// LocateCouchDoom (optional) reports where a couch-doom install and its state folder are, to
+	// warn when descriptions go somewhere couch-doom does not read.
+	LocateCouchDoom func() (exe, state string)
+	Progress        func(delta int64) // bytes downloaded since the last call
+	Total           func(total int64) // total bytes the sync will fetch at most
+	IsRunning       func() bool       // DoomRunner process check
+	DeleteFiles     bool              // remove library files of packages no longer wanted
 }
 
 type Result struct {
@@ -221,6 +225,11 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 		if err := couchdoom.Update(d.Cfg.CouchDoomStateDir, oldKeys, set); err != nil {
 			warn("couch-doom descriptions not updated: %v", err)
 		}
+		if d.LocateCouchDoom != nil {
+			if exe, st := d.LocateCouchDoom(); exe != "" && st != "" && filepath.Clean(st) != filepath.Clean(d.Cfg.CouchDoomStateDir) {
+				warn("couch-doom at %s reads descriptions from %s, but they were written to %s; fix the couch-doom state folder in Settings", exe, st, d.Cfg.CouchDoomStateDir)
+			}
+		}
 	} else {
 		warn("couch-doom state folder is not set; descriptions skipped")
 	}
@@ -369,6 +378,14 @@ func install(ctx context.Context, d Deps, doc *runner.Doc, engine string, pl *pl
 	}
 	maps, mods, after := splitLoadOrder(paths, isMap)
 	preset := runner.NewPreset(name, engine, iwad, maps, mods, after)
+	if !d.Cfg.SharedSaves {
+		// One save folder per package, so maps cannot overwrite each other's saved games and a
+		// new version of the same package keeps its saves.
+		saves := filepath.Join(d.Cfg.LibraryDir, "saves", fsutil.SafeName(pl.pkg.PackageID))
+		if err := os.MkdirAll(saves, 0o755); err == nil {
+			runner.SetSaveDir(preset, saves)
+		}
+	}
 	doc.FillStorage(preset)
 	doc.InheritDefaults(append(append([]string{}, d.State.Groups...), d.Cfg.Section), preset)
 	return state.Package{

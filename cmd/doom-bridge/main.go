@@ -13,11 +13,14 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"time"
 
 	"doom-bridge/internal/config"
+	"doom-bridge/internal/couchdoom"
 	"doom-bridge/internal/ctl"
 	"doom-bridge/internal/dwm"
+	"doom-bridge/internal/fsutil"
 	"doom-bridge/internal/gui"
 	"doom-bridge/internal/state"
 	"doom-bridge/internal/syncer"
@@ -86,6 +89,9 @@ func headless(cfg *config.Config) int {
 	res, err := syncer.Sync(ctx, syncer.Deps{
 		Cfg: cfg, Client: dwm.New(cfg.ServerURL, cfg.Token), State: st,
 		Log: func(m string) { fmt.Println(m) },
+		LocateCouchDoom: func() (string, string) {
+			return couchdoom.Locate(fsutil.Home(), filepath.SplitList(os.Getenv("PATH")))
+		},
 	}, st.Selected)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)

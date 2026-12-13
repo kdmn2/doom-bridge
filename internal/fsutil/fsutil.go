@@ -2,6 +2,7 @@
 package fsutil
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,4 +55,23 @@ func Home() string {
 func Exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// Walk calls fn for every non-directory below root, descending at most depth levels. Unreadable
+// entries are skipped.
+func Walk(root string, depth int, fn func(path string)) {
+	base := strings.Count(filepath.Clean(root), string(filepath.Separator))
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if strings.Count(p, string(filepath.Separator))-base >= depth {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		fn(p)
+		return nil
+	})
 }

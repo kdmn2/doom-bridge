@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"doom-bridge/internal/couchdoom"
 	"doom-bridge/internal/fsutil"
 )
 
@@ -17,6 +18,8 @@ type Config struct {
 	LibraryDir        string `json:"library_dir"`         // where downloaded files live
 	OptionsPath       string `json:"options_path"`        // DoomRunnerPlus options.json that couch-doom reads
 	CouchDoomStateDir string `json:"couchdoom_state_dir"` // folder holding couch-doom's descriptions.json
+	CouchDoomPath     string `json:"couchdoom_path"`      // couch-doom program the Open button starts
+	SharedSaves       bool   `json:"shared_saves"`        // true: all maps share the engine's save folder
 	DefaultIWAD       string `json:"default_iwad"`        // IWAD file name used when a map names none; empty = DOOM2.WAD
 	Engine            string `json:"engine"`              // engine name or id for new presets; empty = automatic
 	Listen            string `json:"listen"`              // local UI address
@@ -90,10 +93,13 @@ func (c *Config) ApplyDefaults() {
 			}
 		}
 	}
-	if c.CouchDoomStateDir == "" {
-		p := filepath.Join(home, ".local/share/couch-doom/state")
-		if fsutil.Exists(p) {
-			c.CouchDoomStateDir = p
+	if c.CouchDoomStateDir == "" || c.CouchDoomPath == "" || !fsutil.Exists(c.CouchDoomPath) {
+		exe, state := couchdoom.Locate(home, filepath.SplitList(os.Getenv("PATH")))
+		if c.CouchDoomPath == "" || !fsutil.Exists(c.CouchDoomPath) {
+			c.CouchDoomPath = exe
+		}
+		if c.CouchDoomStateDir == "" {
+			c.CouchDoomStateDir = state
 		}
 	}
 }

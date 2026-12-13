@@ -171,6 +171,13 @@ func TestSyncEndToEnd(t *testing.T) {
 		t.Fatalf("group separator should carry the collection name: %v", sep)
 	}
 	p := presets[2].(map[string]any)
+	wantSaves := filepath.Join(d.Cfg.LibraryDir, "saves", "p1")
+	if got := p["alternative_paths"].(map[string]any)["save_dir"]; got != wantSaves {
+		t.Fatalf("save_dir = %v, want %s", got, wantSaves)
+	}
+	if st, err := os.Stat(wantSaves); err != nil || !st.IsDir() {
+		t.Fatalf("save folder not created: %v", err)
+	}
 	if p["name"] != "Map p1" || p["selected_engine"] != "e1" || !strings.HasSuffix(p["selected_IWAD"].(string), "DOOM2.WAD") {
 		t.Fatalf("bad preset: %v", p)
 	}
@@ -312,5 +319,33 @@ func TestZipUnpackedAndIwadFallback(t *testing.T) {
 	desc := readJSON(t, filepath.Join(d.Cfg.CouchDoomStateDir, "descriptions.json"))
 	if desc["x.wad"] == nil {
 		t.Fatalf("description should be keyed by the extracted wad: %v", desc)
+	}
+}
+
+func TestSharedSavesLeavesSaveDirEmpty(t *testing.T) {
+	d, _, _ := setup(t)
+	d.Cfg.SharedSaves = true
+	if _, err := Sync(context.Background(), d, []string{"c1"}); err != nil {
+		t.Fatal(err)
+	}
+	p := readJSON(t, d.Cfg.OptionsPath)["presets"].([]any)[2].(map[string]any)
+	if got := p["alternative_paths"].(map[string]any)["save_dir"]; got != "" {
+		t.Fatalf("save_dir = %v, want empty", got)
+	}
+}
+
+func TestWarnsWhenCouchDoomReadsElsewhere(t *testing.T) {
+	d, _, dir := setup(t)
+	d.LocateCouchDoom = func() (string, string) { return "/opt/CouchDoom", filepath.Join(dir, "elsewhere", "state") }
+	res, err := Sync(context.Background(), d, []string{"c1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range res.Warnings {
+		found = found || strings.Contains(w, "reads descriptions from")
+	}
+	if !found {
+		t.Fatalf("no warning in %v", res.Warnings)
 	}
 }

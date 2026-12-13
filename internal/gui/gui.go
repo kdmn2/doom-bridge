@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"image/color"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"gioui.org/app"
@@ -40,7 +42,7 @@ type field struct {
 	get    func(c ctlCfg) string
 }
 
-type ctlCfg struct{ ServerURL, Engine, DefaultIWAD, LibraryDir, OptionsPath, CouchDoomStateDir string }
+type ctlCfg struct{ ServerURL, Engine, DefaultIWAD, LibraryDir, OptionsPath, CouchDoomStateDir, CouchDoomPath string }
 
 type ui struct {
 	c      *ctl.Controller
@@ -75,6 +77,8 @@ type ui struct {
 	settings  widget.Clickable
 	exitBtn   widget.Clickable
 	findBtn   widget.Clickable
+	openBtn   widget.Clickable
+	sepSaves  widget.Bool
 	msg       string
 
 	// settings
@@ -117,7 +121,8 @@ func Run(c *ctl.Controller) {
 	mk("IWAD when a map names none (blank = DOOM2.WAD)", "DOOM2.WAD", func(c ctlCfg) string { return c.DefaultIWAD })
 	mk("Download folder", "", func(c ctlCfg) string { return c.LibraryDir })
 	mk("DoomRunnerPlus options.json", "", func(c ctlCfg) string { return c.OptionsPath })
-	mk("couch-doom state folder", "", func(c ctlCfg) string { return c.CouchDoomStateDir })
+	mk("couch-doom state folder (found automatically)", "", func(c ctlCfg) string { return c.CouchDoomStateDir })
+	mk("couch-doom program (found automatically)", "", func(c ctlCfg) string { return c.CouchDoomPath })
 	u.token.SingleLine = true
 	u.token.Mask = '•'
 	u.loadSettings()
@@ -208,7 +213,8 @@ func (u *ui) dp(v float32) unit.Dp { return unit.Dp(v * u.scale) }
 
 func (u *ui) loadSettings() {
 	cfg := u.c.Config()
-	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir}
+	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir, cfg.CouchDoomPath}
+	u.sepSaves.Value = !cfg.SharedSaves
 	for _, f := range u.fields {
 		f.editor.SetText(f.get(cc))
 	}
@@ -360,7 +366,8 @@ func (u *ui) handle(gtx layout.Context) {
 		}
 		tok := strings.TrimSpace(u.token.Text())
 		err := u.c.Update(func(c *config.Config) {
-			c.ServerURL, c.Engine, c.DefaultIWAD, c.LibraryDir, c.OptionsPath, c.CouchDoomStateDir = vals[0], vals[1], vals[2], vals[3], vals[4], vals[5]
+			c.ServerURL, c.Engine, c.DefaultIWAD, c.LibraryDir, c.OptionsPath, c.CouchDoomStateDir, c.CouchDoomPath = vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6]
+			c.SharedSaves = !u.sepSaves.Value
 			if tok != "" {
 				c.Token = tok
 			}
@@ -372,6 +379,13 @@ func (u *ui) handle(gtx layout.Context) {
 			u.detectEngines(u.c.Config().OptionsPath)
 			u.token.SetText("")
 			u.tokenSet = u.c.Config().Token != ""
+		}
+	}
+	for u.openBtn.Clicked(gtx) {
+		if !u.c.Job().Running {
+			if err := openProgram(u.c.Config().CouchDoomPath); err != nil {
+				u.msg = "Could not start couch-doom: " + err.Error()
+			}
 		}
 	}
 	for u.findBtn.Clicked(gtx) {
@@ -467,6 +481,14 @@ func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
 				}),
 				layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if p := u.c.Config().CouchDoomPath; p == "" || !fileExists(p) {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Right: u.dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.button(gtx, &u.openBtn, "Open couch-doom", false, !job.Running)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.button(gtx, &u.exitBtn, "Exit", false, !job.Running)
 				}))
 		}),
@@ -538,7 +560,7 @@ func (u *ui) statusLine(job ctl.Job) layout.Widget {
 	case job.Error != "":
 		return u.label(job.Error, red, 15)
 	case job.Finished:
-		return u.label(fmt.Sprintf("Done: %d synced, %d skipped", job.Synced, job.Skipped), green, 16)
+		return u.label(fmt.Sprintf("Done: %d synced, %d skipped. In couch-doom use Refresh list.", job.Synced, job.Skipped), green, 16)
 	}
 	return func(layout.Context) layout.Dimensions { return layout.Dimensions{} }
 }
@@ -640,6 +662,12 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 	}
 	rows = append(rows[:at], append([]layout.Widget{scan}, rows[at:]...)...)
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		cb := material.CheckBox(u.th, &u.sepSaves, "Keep each map's saved games in its own folder (applies at the next sync)")
+		cb.TextSize = unit.Sp(16 * u.scale)
+		cb.Size = u.dp(28)
+		return cb.Layout(gtx)
+	})
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		label := "API token"
 		if u.tokenSet {
 			label += " (saved; leave blank to keep)"
@@ -707,4 +735,18 @@ func (u *ui) editorRow(gtx layout.Context, label, hint string, ed *widget.Editor
 			})
 		}),
 	)
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// openProgram replaces this process with the program, so Game Mode (which tracks this process)
+// carries straight on into it.
+func openProgram(path string) error {
+	if path == "" {
+		return fmt.Errorf("no couch-doom program is set")
+	}
+	if err := os.Chdir(filepath.Dir(path)); err != nil {
+		return err
+	}
+	return syscall.Exec(path, []string{path}, os.Environ())
 }

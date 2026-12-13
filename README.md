@@ -35,6 +35,16 @@ the running build it shows a banner with **Update** / **Later**. Update download
 binary in place and restarts. Builds without a version (`dev`, the default) never check.
 Publish a version with `scripts/release.sh v1.2.3` (needs `gh` and Docker; the repo must be public).
 
+## couch-doom and saves
+
+- doom-bridge looks for the couch-doom program (in `~/Apps`, `~/Games`, `~/Documents/games`,
+  `~/.local/bin`, PATH) and, if found, shows **Open couch-doom**, which hands the window over to
+  it. A downloaded couch-doom build reads `descriptions.json` from a `state/` folder beside its
+  program, so that folder is used automatically; a sync warns if the configured folder differs.
+- Each package gets its own save folder, `<library>/saves/<package id>` (set per preset as DoomRunner's
+  save folder), so maps no longer overwrite each other's saves. Untick the option in Settings to
+  keep the old shared folder. Existing saves are not moved.
+
 ## What a sync does
 
 1. Reads the chosen collections and each package's latest release (the one an admin selected

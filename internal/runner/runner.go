@@ -455,3 +455,13 @@ func pruneBackups(path string, keep int) {
 		matches = matches[1:]
 	}
 }
+
+// SetSaveDir points a preset's saved games at dir.
+func SetSaveDir(preset map[string]any, dir string) {
+	ap, _ := preset["alternative_paths"].(map[string]any)
+	if ap == nil {
+		ap = map[string]any{}
+		preset["alternative_paths"] = ap
+	}
+	ap["save_dir"] = dir
+}

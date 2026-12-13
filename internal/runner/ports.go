@@ -2,9 +2,9 @@ package runner
 
 import (
 	"crypto/rand"
+	"doom-bridge/internal/fsutil"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -65,28 +65,12 @@ func ScanPorts(home string, pathDirs []string) []FoundPort {
 			found[kp.Name] = FoundPort{Name: kp.Name, Family: kp.Family, Path: path, ConfigDir: dir}
 		}
 	}
-	walk := func(root string, depth int) {
-		rootDepth := strings.Count(filepath.Clean(root), string(filepath.Separator))
-		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if d.IsDir() {
-				if strings.Count(p, string(filepath.Separator))-rootDepth >= depth {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			consider(p)
-			return nil
-		})
-	}
 	for _, r := range homeRoots {
-		walk(filepath.Join(home, r), maxDepth)
+		fsutil.Walk(filepath.Join(home, r), maxDepth, consider)
 	}
 	for _, d := range pathDirs {
 		if d != "" {
-			walk(d, 1)
+			fsutil.Walk(d, 1, consider)
 		}
 	}
 	out := make([]FoundPort, 0, len(found))
