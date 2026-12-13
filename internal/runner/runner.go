@@ -461,31 +461,28 @@ func pruneBackups(path string, keep int) {
 	}
 }
 
-// PortSaveDirs gives the owned presets a save folder per source port: <root>/<package>/<port>.
-// Save games of different ports are not compatible, so each port keeps its own. Only folders
-// directly under root (or already one level deeper) are touched, so running it again, or for
-// another port, gives the same layout; the folders are created.
-func (d *Doc) PortSaveDirs(port, root string, owned []string) {
-	root = filepath.Clean(root)
-	sub := fsutil.SafeName(port)
-	if sub == "" {
-		return
-	}
+// BridgePackageKey marks a preset with the package it was made from, so its save folder can
+// be worked out again for each source port.
+const BridgePackageKey = "bridge_package"
+
+// PortSaveDirs gives the owned presets the save folder dirFor returns for their package and the
+// port, and creates it. Presets without the package key (made by an older version) are matched
+// by a save folder directly below legacyRoot. Other presets are left alone.
+func (d *Doc) PortSaveDirs(port string, dirFor func(pkg, port string) string, legacyRoot string, owned []string) {
 	d.OwnedPresets(owned, func(p map[string]any) {
 		ap, _ := p["alternative_paths"].(map[string]any)
-		dir, _ := ap["save_dir"].(string)
-		if dir == "" {
+		pkg, _ := p[BridgePackageKey].(string)
+		if pkg == "" && legacyRoot != "" {
+			dir, _ := ap["save_dir"].(string)
+			if rel, err := filepath.Rel(legacyRoot, filepath.Clean(dir)); dir != "" && err == nil && !strings.HasPrefix(rel, "..") {
+				pkg = strings.Split(filepath.ToSlash(rel), "/")[0]
+				p[BridgePackageKey] = pkg
+			}
+		}
+		if pkg == "" || ap == nil {
 			return
 		}
-		dir = filepath.Clean(dir)
-		if filepath.Dir(filepath.Dir(dir)) == root {
-			dir = filepath.Dir(dir) // already per port: go back to the package folder
-		}
-		if filepath.Dir(dir) != root {
-			return // not one of doom-bridge's folders
-		}
-		dir = filepath.Join(dir, sub)
-		if os.MkdirAll(dir, 0o755) == nil {
+		if dir := dirFor(pkg, port); os.MkdirAll(dir, 0o755) == nil {
 			ap["save_dir"] = dir
 		}
 	})

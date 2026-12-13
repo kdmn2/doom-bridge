@@ -143,6 +143,6 @@ func AddPort(cfg config.Config, path string) (config.Config, error) {
 func Finish(doc *runner.Doc, cfg config.Config, engineName string, owned []string) {
 	portlaunch.Apply(doc, cfg, cfg.PortByName(engineName), owned)
 	if !cfg.SharedSaves {
-		doc.PortSaveDirs(engineName, filepath.Join(cfg.LibraryDir, "saves"), owned)
+		doc.PortSaveDirs(engineName, cfg.SaveDir, filepath.Join(cfg.LibraryDir, "saves"), owned)
 	}
 }

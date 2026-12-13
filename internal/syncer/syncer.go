@@ -393,9 +393,11 @@ func install(ctx context.Context, d Deps, doc *runner.Doc, engine string, pl *pl
 	if !d.Cfg.SharedSaves {
 		// One save folder per package, so maps cannot overwrite each other's saved games and a
 		// new version of the same package keeps its saves.
-		saves := filepath.Join(d.Cfg.LibraryDir, "saves", fsutil.SafeName(pl.pkg.PackageID))
+		// The port part is filled in per source port when the launcher files are written.
+		saves := d.Cfg.SaveDir(pl.pkg.PackageID, "")
 		if err := os.MkdirAll(saves, 0o755); err == nil {
 			runner.SetSaveDir(preset, saves)
+			preset[runner.BridgePackageKey] = pl.pkg.PackageID
 		}
 	}
 	doc.FillStorage(preset)

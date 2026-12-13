@@ -76,23 +76,25 @@ func TestNewDocOptions(t *testing.T) {
 
 func TestPortSaveDirs(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "saves")
-	pre := map[string]any{"name": "A", "alternative_paths": map[string]any{"save_dir": filepath.Join(root, "p1")}}
+	dirFor := func(pkg, port string) string { return filepath.Join(root, pkg, port) }
+	marked := map[string]any{"name": "A", BridgePackageKey: "p1", "alternative_paths": map[string]any{"save_dir": "/x"}}
+	legacy := map[string]any{"name": "L", "alternative_paths": map[string]any{"save_dir": filepath.Join(root, "p2", "old")}}
 	other := map[string]any{"name": "B", "alternative_paths": map[string]any{"save_dir": "/elsewhere"}}
 	d := NewDoc("")
-	d.root["presets"] = []any{map[string]any{"separator": true, "name": "--- G ---"}, pre, other}
-	get := func() string { return pre["alternative_paths"].(map[string]any)["save_dir"].(string) }
-	d.PortSaveDirs("uzdoom", root, []string{"G"})
-	if get() != filepath.Join(root, "p1", "uzdoom") {
-		t.Fatalf("got %s", get())
+	d.root["presets"] = []any{map[string]any{"separator": true, "name": "--- G ---"}, marked, legacy, other}
+	get := func(p map[string]any) string { return p["alternative_paths"].(map[string]any)["save_dir"].(string) }
+	d.PortSaveDirs("uzdoom", dirFor, root, []string{"G"})
+	if get(marked) != filepath.Join(root, "p1", "uzdoom") || get(legacy) != filepath.Join(root, "p2", "uzdoom") {
+		t.Fatalf("got %s %s", get(marked), get(legacy))
 	}
-	d.PortSaveDirs("dsda-doom", root, []string{"G"}) // switching port stays one level deep
-	if get() != filepath.Join(root, "p1", "dsda-doom") {
-		t.Fatalf("got %s", get())
+	d.PortSaveDirs("dsda-doom", dirFor, root, []string{"G"}) // switching port gives the same layout
+	if get(marked) != filepath.Join(root, "p1", "dsda-doom") || get(legacy) != filepath.Join(root, "p2", "dsda-doom") {
+		t.Fatalf("got %s %s", get(marked), get(legacy))
 	}
-	if st, err := os.Stat(get()); err != nil || !st.IsDir() {
+	if st, err := os.Stat(get(marked)); err != nil || !st.IsDir() {
 		t.Fatal("folder not created")
 	}
-	if other["alternative_paths"].(map[string]any)["save_dir"] != "/elsewhere" {
+	if get(other) != "/elsewhere" {
 		t.Fatal("foreign save dir changed")
 	}
 }

@@ -19,6 +19,7 @@ type Config struct {
 	OptionsPath       string `json:"options_path"`        // DoomRunnerPlus options.json, only read by the one-time import
 	CouchDoomStateDir string `json:"couchdoom_state_dir"` // folder holding couch-doom's descriptions.json
 	CouchDoomPath     string `json:"couchdoom_path"`      // couch-doom program the Open button starts
+	SavesDir          string `json:"saves_dir"`           // where saves go; may use ~, <package> and <port>; empty = <library>/saves/<package>/<port>
 	SharedSaves       bool   `json:"shared_saves"`        // true: all maps share the engine's save folder
 	IWADDir           string `json:"iwad_dir"`            // folder with the IWADs
 	Ports             []Port `json:"ports"`               // source ports (standalone mode and launcher settings)
@@ -163,4 +164,25 @@ func (c *Config) ApplyDefaults() {
 			c.CouchDoomStateDir = state
 		}
 	}
+}
+
+// SaveDir returns the folder for a package's saved games under a source port. SavesDir may use
+// ~ and the placeholders <package> and <port>; without any placeholder it is a root that gets
+// <package>/<port> appended. Empty means <library>/saves/<package>/<port>.
+func (c Config) SaveDir(pkg, port string) string {
+	t := strings.TrimSpace(c.SavesDir)
+	if t == "" {
+		t = filepath.Join(c.LibraryDir, "saves")
+	}
+	if t == "~" || strings.HasPrefix(t, "~/") {
+		t = filepath.Join(fsutil.Home(), strings.TrimPrefix(t, "~"))
+	}
+	if !strings.Contains(t, "<package>") && !strings.Contains(t, "<port>") {
+		t = filepath.Join(t, "<package>", "<port>")
+	}
+	t = strings.ReplaceAll(t, "<package>", fsutil.SafeName(pkg))
+	if port == "" {
+		t = strings.ReplaceAll(t, "<port>", "default")
+	}
+	return filepath.Clean(strings.ReplaceAll(t, "<port>", fsutil.SafeName(port)))
 }

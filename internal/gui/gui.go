@@ -45,7 +45,7 @@ type field struct {
 	get    func(c ctlCfg) string
 }
 
-type ctlCfg struct{ ServerURL, Engine, DefaultIWAD, LibraryDir, OptionsPath, CouchDoomStateDir, CouchDoomPath, IWADDir string }
+type ctlCfg struct{ ServerURL, Engine, DefaultIWAD, LibraryDir, OptionsPath, CouchDoomStateDir, CouchDoomPath, IWADDir, SavesDir string }
 
 type ui struct {
 	c      *ctl.Controller
@@ -139,6 +139,7 @@ func Run(c *ctl.Controller) {
 	mk("couch-doom state folder (found automatically)", "", func(c ctlCfg) string { return c.CouchDoomStateDir })
 	mk("couch-doom program (found automatically)", "", func(c ctlCfg) string { return c.CouchDoomPath })
 	mk("IWAD folder (the folder with DOOM2.WAD and friends)", "/home/deck/Documents/doom/iwad", func(c ctlCfg) string { return c.IWADDir })
+	mk("Saves folder (empty: <download folder>/saves; may use ~, <package> and <port>)", "~/Documents/games/doom/saves/<package>/<port>", func(c ctlCfg) string { return c.SavesDir })
 	u.token.SingleLine = true
 	u.token.Mask = '•'
 	u.loadSettings()
@@ -229,7 +230,7 @@ func (u *ui) dp(v float32) unit.Dp { return unit.Dp(v * u.scale) }
 
 func (u *ui) loadSettings() {
 	cfg := u.c.Config()
-	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir, cfg.CouchDoomPath, cfg.IWADDir}
+	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir, cfg.CouchDoomPath, cfg.IWADDir, cfg.SavesDir}
 	u.sepSaves.Value = !cfg.SharedSaves
 	for _, f := range u.fields {
 		f.editor.SetText(f.get(cc))
@@ -247,7 +248,7 @@ func (u *ui) saveSettings() error {
 	}
 	tok := strings.TrimSpace(u.token.Text())
 	err := u.c.Update(func(c *config.Config) {
-		c.ServerURL, c.Engine, c.DefaultIWAD, c.LibraryDir, c.OptionsPath, c.CouchDoomStateDir, c.CouchDoomPath, c.IWADDir = vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6], vals[7]
+		c.ServerURL, c.Engine, c.DefaultIWAD, c.LibraryDir, c.OptionsPath, c.CouchDoomStateDir, c.CouchDoomPath, c.IWADDir, c.SavesDir = vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6], vals[7], vals[8]
 		c.SharedSaves = !u.sepSaves.Value
 		if tok != "" {
 			c.Token = tok

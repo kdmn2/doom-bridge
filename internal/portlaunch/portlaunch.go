@@ -60,7 +60,7 @@ func Update(doc *runner.Doc, cfg config.Config, ownedTitles []string) (Result, e
 		variant := doc.WithEngine(e.ID, ownedTitles)
 		Apply(variant, cfg, port, ownedTitles)
 		if !cfg.SharedSaves {
-			variant.PortSaveDirs(e.Name, filepath.Join(libraryDir, "saves"), ownedTitles)
+			variant.PortSaveDirs(e.Name, cfg.SaveDir, filepath.Join(libraryDir, "saves"), ownedTitles)
 		}
 		if err := variant.WriteCopy(file); err != nil {
 			return res, err
