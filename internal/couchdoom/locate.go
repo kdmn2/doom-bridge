@@ -11,7 +11,7 @@ import (
 
 var exeName = regexp.MustCompile(`^(couchdoom|couch-doom)$`)
 
-var searchRoots = []string{"Apps", "Applications", "Games", "Documents/games", "Downloads", ".local/bin", "Desktop"}
+var searchRoots = []string{"Apps", "Applications", "Games", "Documents", "Downloads", ".local/bin", "Desktop"}
 
 // Locate finds a couch-doom program below home (a few folders deep) or in the PATH directories,
 // and the state folder it reads descriptions.json from.

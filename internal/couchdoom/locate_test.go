@@ -23,7 +23,14 @@ func TestLocate(t *testing.T) {
 	if exe != bin || st != filepath.Join(filepath.Dir(bin), "state") {
 		t.Fatalf("packaged: %q %q", exe, st)
 	}
-	os.Chmod(bin, 0o644)
+	deep := filepath.Join(home, "Documents/doom/CouchDoom/CouchDoom")
+	os.MkdirAll(filepath.Dir(deep), 0o755)
+	os.WriteFile(deep, []byte("x"), 0o755)
+	os.RemoveAll(filepath.Join(home, "Apps"))
+	if exe, st := Locate(home, nil); exe != deep || st != filepath.Join(filepath.Dir(deep), "state") {
+		t.Fatalf("Documents/doom layout: %q %q", exe, st)
+	}
+	os.Chmod(deep, 0o644)
 	if exe, _ := Locate(home, nil); exe != "" {
 		t.Fatalf("non-executable accepted: %q", exe)
 	}

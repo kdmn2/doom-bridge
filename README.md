@@ -37,7 +37,7 @@ Publish a version with `scripts/release.sh v1.2.3` (needs `gh` and Docker; the r
 
 ## couch-doom and saves
 
-- doom-bridge looks for the couch-doom program (in `~/Apps`, `~/Games`, `~/Documents/games`,
+- doom-bridge looks for the couch-doom program (in `~/Apps`, `~/Games`, `~/Documents`,
   `~/.local/bin`, PATH) and, if found, shows **Open couch-doom**, which hands the window over to
   it. A downloaded couch-doom build reads `descriptions.json` from a `state/` folder beside its
   program, so that folder is used automatically; a sync warns if the configured folder differs.
