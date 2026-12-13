@@ -13,7 +13,7 @@ import (
 )
 
 // knownPort describes a source port doom-bridge can register in DoomRunnerPlus by itself.
-// Only ports whose DoomRunnerPlus family name is known for certain are listed.
+// Entries marked unverified are best guesses for the family name and config folder.
 type knownPort struct {
 	Name   string         // engine name shown in DoomRunnerPlus
 	Family string         // DoomRunnerPlus family
@@ -34,6 +34,9 @@ var knownPorts = []knownPort{
 	port("prboom-plus", "PrBoom", `prboom-plus`, ".prboom-plus"),
 	port("woof-doom", "MBF", `woof|woof-doom`, ".local/share/woof-doom"),
 	port("nugget-doom", "MBF", `nugget-doom`, ".local/share/nugget-doom"),
+	// Unverified: the family name and config folder are best guesses; fix them in DoomRunnerPlus
+	// if they are wrong (the file is backed up before every change).
+	port("helion", "Helion", `helion`, ".config/helion"),
 }
 
 // FoundPort is a source port executable found on disk.
