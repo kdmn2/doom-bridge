@@ -1,6 +1,6 @@
 // Package portlaunch gives couch-doom one launcher entry per source port.
 //
-// For every engine in DoomRunnerPlus it writes <library>/launchers/<engine>/options.json, a copy
+// For every engine in DoomRunnerPlus it writes <library>/launchers/<engine>.json, a copy
 // of the main options.json whose doom-bridge presets launch with that engine, and lists the
 // copies in couch-doom's "Choose launcher" menu. Picking an entry there picks the source port.
 package portlaunch
@@ -38,12 +38,14 @@ func Update(doc *runner.Doc, libraryDir, stateDir string, ownedTitles []string) 
 		if e.Path == "" || !fsutil.Exists(e.Path) {
 			continue // a leftover entry for a port that is not installed
 		}
-		dir := fsutil.SafeName(strings.ToLower(e.Name))
-		if want[dir] {
+		// couch-doom labels every such entry "DoomRunner" and shows the file's path underneath,
+		// so the file is named after the port to make it readable there.
+		name := fsutil.SafeName(e.Name) + ".json"
+		if want[strings.ToLower(name)] {
 			continue
 		}
-		want[dir] = true
-		file := filepath.Join(root, dir, "options.json")
+		want[strings.ToLower(name)] = true
+		file := filepath.Join(root, name)
 		if err := doc.WithEngine(e.ID, ownedTitles).WriteCopy(file); err != nil {
 			return res, err
 		}
@@ -52,8 +54,14 @@ func Update(doc *runner.Doc, libraryDir, stateDir string, ownedTitles []string) 
 	}
 	entries, _ := os.ReadDir(root)
 	for _, en := range entries {
-		if en.IsDir() && !want[en.Name()] && fsutil.Exists(filepath.Join(root, en.Name(), "options.json")) {
+		switch {
+		case en.IsDir() && fsutil.Exists(filepath.Join(root, en.Name(), "options.json")):
+			// Layout used before the files were named after their port.
 			if os.RemoveAll(filepath.Join(root, en.Name())) == nil {
+				res.Removed = append(res.Removed, en.Name())
+			}
+		case !en.IsDir() && strings.EqualFold(filepath.Ext(en.Name()), ".json") && !want[strings.ToLower(en.Name())]:
+			if os.Remove(filepath.Join(root, en.Name())) == nil {
 				res.Removed = append(res.Removed, en.Name())
 			}
 		}

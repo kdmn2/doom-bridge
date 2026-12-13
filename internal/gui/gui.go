@@ -712,7 +712,7 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.button(gtx, &u.launchBtn, "Create launcher entries now", false, true)
 			}),
-			layout.Rigid(u.label("Writes <download folder>/launchers/<port>/options.json and lists them under Choose launcher in couch-doom, so you pick the source port there.", muted, 13)),
+			layout.Rigid(u.label("Writes <download folder>/launchers/<port>.json and lists them under Choose launcher in couch-doom, so you pick the source port there.", muted, 13)),
 		)
 	})
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {

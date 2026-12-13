@@ -48,18 +48,19 @@ func TestUpdateWritesPerEngineCopies(t *testing.T) {
 	state := filepath.Join(dir, "state")
 	os.MkdirAll(state, 0o755)
 	os.WriteFile(filepath.Join(state, "settings.ini"), []byte("[added_launchers]\nitems =\n"), 0o644)
-	os.MkdirAll(filepath.Join(lib, "launchers", "stale"), 0o755)
-	os.WriteFile(filepath.Join(lib, "launchers", "stale", "options.json"), []byte("{}"), 0o644)
+	os.MkdirAll(filepath.Join(lib, "launchers", "oldlayout"), 0o755)
+	os.WriteFile(filepath.Join(lib, "launchers", "oldlayout", "options.json"), []byte("{}"), 0o644)
+	os.WriteFile(filepath.Join(lib, "launchers", "stale.json"), []byte("{}"), 0o644)
 
 	res, err := Update(doc, lib, state, []string{"Deck"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Written) != 2 || res.Note != "" || len(res.Removed) != 1 || res.Removed[0] != "stale" {
+	if len(res.Written) != 2 || res.Note != "" || len(res.Removed) != 2 {
 		t.Fatalf("result = %+v", res)
 	}
 	var got map[string]any
-	b, _ := os.ReadFile(filepath.Join(lib, "launchers", "dsda-doom", "options.json"))
+	b, _ := os.ReadFile(filepath.Join(lib, "launchers", "dsda-doom.json"))
 	json.Unmarshal(b, &got)
 	presets := got["presets"].([]any)
 	if presets[0].(map[string]any)["selected_engine"] != "id-dsda-doom" {
@@ -68,11 +69,11 @@ func TestUpdateWritesPerEngineCopies(t *testing.T) {
 	if presets[2].(map[string]any)["selected_engine"] != "id-dsda-doom" {
 		t.Fatalf("bridge preset not switched: %v", presets[2])
 	}
-	if _, err := os.Stat(filepath.Join(lib, "launchers", "gone")); err == nil {
+	if _, err := os.Stat(filepath.Join(lib, "launchers", "gone.json")); err == nil {
 		t.Fatal("copy written for an engine that is not installed")
 	}
 	ini, _ := os.ReadFile(filepath.Join(state, "settings.ini"))
-	if !strings.Contains(string(ini), "doomrunner|"+filepath.Join(lib, "launchers", "uzdoom", "options.json")) {
+	if !strings.Contains(string(ini), "doomrunner|"+filepath.Join(lib, "launchers", "uzdoom.json")) {
 		t.Fatalf("not registered:\n%s", ini)
 	}
 	// The main file is untouched.
