@@ -31,7 +31,7 @@ func TestScanAndAddPorts(t *testing.T) {
 	for _, f := range found {
 		names[f.Name] = f.Family
 	}
-	if len(names) != 4 || names["helion"] != "Helion" || names["gzdoom"] != "ZDoom" || names["woof-doom"] != "MBF" || names["dsda-doom"] != "PrBoom" {
+	if len(names) != 4 || names["helion"] != "PrBoom" || names["gzdoom"] != "ZDoom" || names["woof-doom"] != "MBF" || names["dsda-doom"] != "PrBoom" {
 		t.Fatalf("found = %+v", found)
 	}
 

@@ -34,9 +34,10 @@ var knownPorts = []knownPort{
 	port("prboom-plus", "PrBoom", `prboom-plus`, ".prboom-plus"),
 	port("woof-doom", "MBF", `woof|woof-doom`, ".local/share/woof-doom"),
 	port("nugget-doom", "MBF", `nugget-doom`, ".local/share/nugget-doom"),
-	// Unverified: the family name and config folder are best guesses; fix them in DoomRunnerPlus
-	// if they are wrong (the file is backed up before every change).
-	port("helion", "Helion", `helion`, ".config/helion"),
+	// DoomRunner has no Helion family (its families: ZDoom, ChocolateDoom, PrBoom, MBF, EDGE, KEX),
+	// and an unknown one makes couch-doom use Chocolate Doom's "-merge". PrBoom passes "-file".
+	// The config folder is an unverified guess.
+	port("helion", "PrBoom", `helion`, ".config/helion"),
 }
 
 // FoundPort is a source port executable found on disk.
