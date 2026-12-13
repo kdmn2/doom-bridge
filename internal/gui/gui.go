@@ -74,6 +74,7 @@ type ui struct {
 	cancelBtn widget.Clickable
 	settings  widget.Clickable
 	exitBtn   widget.Clickable
+	findBtn   widget.Clickable
 	msg       string
 
 	// settings
@@ -216,6 +217,25 @@ func (u *ui) loadSettings() {
 	u.detectEngines(cfg.OptionsPath)
 }
 
+// findPorts (beta) scans this device for source ports and registers the missing ones in
+// DoomRunnerPlus's options.json.
+func (u *ui) findPorts() {
+	path := strings.TrimSpace(u.fields[4].editor.Text())
+	if path == "" {
+		path = u.c.Config().OptionsPath
+	}
+	added, err := runner.RegisterPorts(path)
+	switch {
+	case err != nil:
+		u.setStatus = "Could not add source ports: " + err.Error()
+	case len(added) == 0:
+		u.setStatus = "No new source ports found on this device."
+	default:
+		u.setStatus = "Added to DoomRunnerPlus: " + strings.Join(added, ", ")
+	}
+	u.detectEngines(path)
+}
+
 // detectEngines lists the source ports DoomRunnerPlus knows, so one can be picked instead of typed.
 func (u *ui) detectEngines(optionsPath string) {
 	if p := strings.TrimSpace(u.fields[4].editor.Text()); p != "" {
@@ -353,6 +373,9 @@ func (u *ui) handle(gtx layout.Context) {
 			u.token.SetText("")
 			u.tokenSet = u.c.Config().Token != ""
 		}
+	}
+	for u.findBtn.Clicked(gtx) {
+		u.findPorts()
 	}
 	for u.exitBtn.Clicked(gtx) {
 		if !u.c.Job().Running {
@@ -602,6 +625,20 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 			rows = append(rows, u.label("Could not read source ports from DoomRunnerPlus: "+u.engErr, muted, 13))
 		}
 	}
+	// Beta: insert the scan button right after the engine row.
+	at := 3 // title, server URL, engine row
+	if at > len(rows) {
+		at = len(rows)
+	}
+	scan := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.button(gtx, &u.findBtn, "Find source ports on this device (beta)", false, true)
+			}),
+			layout.Rigid(u.label("Adds ports found in ~/Apps, ~/Games, ~/Documents/games, ~/.local/bin and PATH to DoomRunnerPlus. Close DoomRunnerPlus first.", muted, 13)),
+		)
+	}
+	rows = append(rows[:at], append([]layout.Widget{scan}, rows[at:]...)...)
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		label := "API token"
 		if u.tokenSet {
