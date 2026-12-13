@@ -18,7 +18,7 @@ func exe(t *testing.T, dir, name string) string {
 
 func TestOpenCreatesOwnFile(t *testing.T) {
 	dir := t.TempDir()
-	cfg := config.Config{Standalone: true, LibraryDir: filepath.Join(dir, "lib")}
+	cfg := config.Config{LibraryDir: filepath.Join(dir, "lib")}
 	if _, err := Open(cfg); err == nil {
 		t.Fatal("expected an error without ports")
 	}
@@ -80,5 +80,32 @@ func TestAddPort(t *testing.T) {
 	odd, _ := AddPort(config.Config{}, exe(t, dir, "mystery"))
 	if odd.Ports[0].Family != "PrBoom" {
 		t.Fatalf("unknown family = %q", odd.Ports[0].Family)
+	}
+}
+
+func TestPruneAndScanExtensions(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Config{Ports: []config.Port{
+		{Name: "ok", Path: exe(t, dir, "uzdoom")},
+		{Name: "gone", Path: filepath.Join(dir, "nope")},
+		{Name: "dir", Path: dir},
+	}}
+	cfg.Ports = append(cfg.Ports, config.Port{Name: "plain", Path: func() string { p := filepath.Join(dir, "plain"); os.WriteFile(p, []byte("x"), 0o644); return p }()})
+	got := Prune(cfg)
+	if len(got.Ports) != 1 || got.Ports[0].Name != "ok" {
+		t.Fatalf("pruned = %+v", got.Ports)
+	}
+	// An exFAT-style folder where everything is executable must not yield data files.
+	scan := t.TempDir()
+	for _, n := range []string{"uzdoom", "gzdoom.ini", "gzdoom.pk3", "woof-14.0", "dsda-doom.AppImage"} {
+		exe(t, scan, n)
+	}
+	found := runner.ScanPorts(t.TempDir(), []string{scan})
+	names := map[string]bool{}
+	for _, f := range found {
+		names[f.Name] = true
+	}
+	if len(found) != 3 || !names["uzdoom"] || !names["woof-doom"] || !names["dsda-doom"] {
+		t.Fatalf("found = %+v", found)
 	}
 }

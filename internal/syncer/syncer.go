@@ -32,7 +32,6 @@ type Deps struct {
 	LocateCouchDoom func() (exe, state string)
 	Progress        func(delta int64) // bytes downloaded since the last call
 	Total           func(total int64) // total bytes the sync will fetch at most
-	IsRunning       func() bool       // DoomRunner process check
 	DeleteFiles     bool              // remove library files of packages no longer wanted
 }
 
@@ -59,18 +58,6 @@ func (d *Deps) logf(format string, a ...any) {
 func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 	if d.Cfg.ServerURL == "" || d.Cfg.Token == "" {
 		return nil, errors.New("server URL and token are not set")
-	}
-	if !d.Cfg.Standalone {
-		if d.Cfg.OptionsPath == "" || !fsutil.Exists(d.Cfg.OptionsPath) {
-			return nil, fmt.Errorf("DoomRunnerPlus options.json not found (%q); set it in settings, or switch to standalone mode", d.Cfg.OptionsPath)
-		}
-		isRunning := d.IsRunning
-		if isRunning == nil {
-			isRunning = runner.IsRunning
-		}
-		if isRunning() {
-			return nil, errors.New("DoomRunner is running: close it first, it would overwrite the presets on exit")
-		}
 	}
 	doc, err := standalone.Open(*d.Cfg)
 	if err != nil {
@@ -204,15 +191,13 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 		groups[i].Presets = append(groups[i].Presets, pr)
 	}
 	titles := doc.ReplaceGroups(append(append([]string{}, d.State.Groups...), d.Cfg.Section), groups)
-	if d.Cfg.Standalone {
-		name := ""
-		for _, e := range doc.Engines() {
-			if e.ID == engine {
-				name = e.Name
-			}
+	name := ""
+	for _, e := range doc.Engines() {
+		if e.ID == engine {
+			name = e.Name
 		}
-		standalone.Finish(doc, *d.Cfg, name, titles)
 	}
+	standalone.Finish(doc, *d.Cfg, name, titles)
 	if err := doc.Save(); err != nil {
 		return res, fmt.Errorf("writing options.json: %w", err)
 	}
@@ -247,7 +232,7 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 		warn("couch-doom state folder is not set; descriptions skipped")
 	}
 
-	if d.Cfg.PortLaunchers || d.Cfg.Standalone {
+	{
 		if r, err := portlaunch.Update(doc, *d.Cfg, titles); err != nil {
 			warn("couch-doom launchers not updated: %v", err)
 		} else {

@@ -2,11 +2,11 @@
 
 Small companion app for the Steam Deck. It pulls the collections you choose from a
 [Doom WAD Manager](https://github.com/kdmn2/doom-wad-manager) server and registers each map as a
-DoomRunnerPlus preset, so [couch-doom](https://github.com/KrisEnigma/couch-doom) lists
-it. Nothing in couch-doom, DoomRunnerPlus or the server is modified.
+couch-doom preset, so [couch-doom](https://github.com/KrisEnigma/couch-doom) lists
+it. Nothing in couch-doom or the server is modified.
 
 ```
-Doom WAD Manager  --/api/v1 (read-only)-->  doom-bridge  --writes-->  options.json  -->  couch-doom
+Doom WAD Manager  --/api/v1 (read-only)-->  doom-bridge  --writes-->  launchers/*.json  -->  couch-doom
                                                   |                    descriptions.json
                                                   +--downloads--> ~/Games/doom-bridge/releases/<id>/
 ```
@@ -21,8 +21,7 @@ scripts/build-linux.sh ./cmd/doom-bridge   # needs Docker; builds dist/doom-brid
 ```
 
 First run: open **Settings** in the window and enter the server URL and the read-only API
-token. Close DoomRunnerPlus before syncing; it rewrites `options.json` from memory when it exits,
-so doom-bridge refuses to run while it is open.
+token. Then open **Source ports** and press Scan.
 
 Settings live in `~/.config/doom-bridge/config.json` (mode 0600, holds the token); sync
 state in `~/.local/share/doom-bridge/state.json`.
@@ -45,35 +44,27 @@ Publish a version with `scripts/release.sh v1.2.3` (needs `gh` and Docker; the r
   save folder), so maps no longer overwrite each other's saves. Untick the option in Settings to
   keep the old shared folder. Existing saves are not moved.
 
-## Choosing the source port from couch-doom
+## Source ports and couch-doom launchers
 
-couch-doom only looks for `options.json` in a few fixed places and lists anything else that is in
-`[added_launchers]` of its `state/settings.ini`. With **List each source port as a launcher in
-couch-doom** ticked in Settings (or the **Create launcher entries now** button), doom-bridge writes
-`<download folder>/launchers/<port>.json` for every installed engine in DoomRunnerPlus. Each is a copy of
-your `options.json` in which the doom-bridge presets launch with that port; your own presets are left as
-they are. The copies are listed in that `[added_launchers]` section (other lines of the file are kept, and
-`settings.ini.bridge-bak` holds the previous version), so **Choose launcher** in couch-doom shows one row per
-port (couch-doom labels each "DoomRunner"; the file name under it, e.g. `.../launchers/uzdoom.json`, says which port). The copies are rebuilt at every sync. Close couch-doom first; it rewrites its settings on exit. DoomRunnerPlus has to store absolute paths.
+doom-bridge no longer uses DoomRunnerPlus. It keeps its own presets file,
+`<download folder>/launchers/doom-bridge.json` (DoomRunner's format, which couch-doom reads), plus one
+file per source port, `<download folder>/launchers/<port>.json`, in which the synced presets launch with
+that port. All of them are listed in the `[added_launchers]` section of couch-doom's `state/settings.ini`
+(other lines are kept, `settings.ini.bridge-bak` holds the previous version), so **Choose launcher** in
+couch-doom shows one row per port; couch-doom labels each "DoomRunner" and the file name under it says which
+port. They are rebuilt at every sync. Close couch-doom first; it rewrites its settings on exit.
 
-## Without DoomRunnerPlus (standalone mode)
-
-Tick **Don't use DoomRunnerPlus** in Settings. doom-bridge then keeps its own presets file,
-`<download folder>/launchers/doom-bridge.json`, in DoomRunner's format, and never reads or
-writes DoomRunnerPlus's `options.json` (so "close DoomRunnerPlus first" no longer applies).
-couch-doom lists the file under Choose launcher together with one file per source port.
-
-- **Import** copies your ports, IWAD folder and presets from DoomRunnerPlus once. Presets you made
-  there stay in the file; editing them needs DoomRunner(Plus) or a text editor, since doom-bridge
-  only manages the presets it syncs.
-- **Source ports** screen: scan this device, add a program by path, choose its family, hide it from
-  couch-doom, and give it extra arguments, environment variables and a compatibility mode.
+- **Source ports** screen (Settings): scan this device, add a program by path, choose its family, hide it
+  from couch-doom, and give it extra arguments, environment variables and a compatibility mode. Only
+  programs that exist and are executable are listed and used; scanning also drops entries that are gone
+  and ignores data files (`.ini`, `.pk3`, ...) on file systems that mark everything executable.
 - **IWAD folder** setting: the folder with DOOM2.WAD and friends.
 - **Launch settings** screen: launch prefix (for example `gamemoderun`), extra arguments and
   environment, resolution and display, frame-rate counter, pistol start, fast/respawning monsters,
-  cheats, and audio switches. Empty or unticked means "keep what is already there". They are
-  written into the launcher files (in standalone mode also into the base file). couch-doom only
-  honours these; gamescope, fullscreen and vsync from DoomRunnerPlus are ignored by it.
+  cheats, and audio switches. Empty or unticked means "keep what is already there". couch-doom
+  ignores gamescope, fullscreen and vsync.
+- **One-time import** copies ports, IWAD folder and presets from a DoomRunnerPlus `options.json` (it must
+  store absolute paths). Your own presets stay in the file; doom-bridge only manages the presets it syncs.
 
 ## What a sync does
 
@@ -82,12 +73,12 @@ couch-doom lists the file under Choose launcher together with one file per sourc
 2. Fetches the release manifest and downloads every file in the server's load order into
    `<library>/releases/<releaseId>/`. Files resume, and are checked for size and SHA-256 before
    they appear under their final name.
-3. Uses the engine named in Settings (blank: DoomRunnerPlus's default engine, else the first ZDoom-family one) and copies the gamescope setting from your first own preset.
-4. Finds the commercial IWAD the release needs by SHA-256 among DoomRunnerPlus's own IWADs
+3. Uses the engine named in Settings (blank: a ZDoom-family port that looks like a Doom port, else the first ZDoom-family one) 
+4. Finds the commercial IWAD the release needs by SHA-256 in the IWAD folder
    (it is never downloaded). Redistributable IWADs are downloaded.
-5. Replaces only the presets under its own separators in `options.json` (one `--- <collection name> ---` group per synced collection; a package in several collections goes under the first one selected)
+5. Replaces only the presets under its own separators in `doom-bridge.json` (one `--- <collection name> ---` group per synced collection; a package in several collections goes under the first one selected)
    (unknown keys elsewhere in the file are preserved; the three newest backups are kept as
-   `options.json.bridge-*.bak`). A package that fails transiently keeps its previous preset.
+   `doom-bridge.json.bridge-*.bak`). A package that fails transiently keeps its previous preset.
 6. Writes title, author and description for each map into couch-doom's `descriptions.json`
    (other entries in that file are left alone).
 

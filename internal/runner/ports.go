@@ -1,14 +1,12 @@
 package runner
 
 import (
-	"crypto/rand"
 	"doom-bridge/internal/fsutil"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -49,6 +47,20 @@ var knownPorts = []knownPort{
 	port("helion", "PrBoom", `helion`, ".config/helion"),
 }
 
+// programExt lists the file endings a source port program can have. Folders and file systems
+// that mark every file executable (SD cards, exFAT) would otherwise yield false finds such as
+// "uzdoom.ini" or "gzdoom.pk3".
+var programExt = map[string]bool{"": true, ".appimage": true, ".x86_64": true, ".bin": true, ".sh": true}
+
+func programExtOK(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	if programExt[ext] {
+		return true
+	}
+	_, err := strconv.Atoi(strings.TrimPrefix(ext, ".")) // a version such as woof-14.0
+	return err == nil && ext != ""
+}
+
 // FoundPort is a source port executable found on disk.
 type FoundPort struct{ Name, Family, Path, ConfigDir string }
 
@@ -67,7 +79,7 @@ func ScanPorts(home string, pathDirs []string) []FoundPort {
 			if _, dup := found[kp.Name]; dup || !kp.File.MatchString(base) {
 				continue
 			}
-			if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+			if !programExtOK(path) || ProgramProblem(path) != "" {
 				continue
 			}
 			dir := filepath.Join(home, kp.Dir)
@@ -88,80 +100,6 @@ func ScanPorts(home string, pathDirs []string) []FoundPort {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
-}
-
-// AddEngines registers the found ports that DoomRunnerPlus does not know yet (matched by name or
-// executable path) and returns the names added. The caller saves the document.
-func (d *Doc) AddEngines(found []FoundPort) []string {
-	eng := obj(d.root, "engines")
-	if eng == nil {
-		eng = map[string]any{}
-		d.root["engines"] = eng
-	}
-	list, _ := eng["engine_list"].([]any)
-	have := map[string]bool{}
-	ids := map[string]bool{}
-	for _, e := range d.Engines() {
-		have[strings.ToLower(e.Name)] = true
-		have[realPath(e.Path)] = true
-		ids[e.ID] = true
-	}
-	var added []string
-	for _, f := range found {
-		if have[strings.ToLower(f.Name)] || have[realPath(f.Path)] {
-			continue
-		}
-		id := newID(ids)
-		list = append(list, map[string]any{
-			"config_dir": f.ConfigDir, "data_dir": f.ConfigDir,
-			"family": f.Family, "id": id, "name": f.Name, "path": f.Path,
-		})
-		added = append(added, f.Name)
-	}
-	if len(added) > 0 {
-		eng["engine_list"] = list
-	}
-	return added
-}
-
-func realPath(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
-}
-
-func newID(taken map[string]bool) string {
-	for {
-		b := make([]byte, 4)
-		rand.Read(b)
-		id := strings.ToUpper(fmt.Sprintf("%x", b))
-		if !taken[id] {
-			taken[id] = true
-			return id
-		}
-	}
-}
-
-// RegisterPorts scans this machine for source ports and adds the missing ones to the
-// DoomRunnerPlus options file at path (backing it up first). It returns the names added.
-func RegisterPorts(path string) ([]string, error) {
-	if IsRunning() {
-		return nil, errors.New("DoomRunner is running: close it first, it would overwrite the change on exit")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
-	}
-	doc, err := Load(path)
-	if err != nil {
-		return nil, err
-	}
-	added := doc.AddEngines(ScanPorts(home, filepath.SplitList(os.Getenv("PATH"))))
-	if len(added) == 0 {
-		return nil, nil
-	}
-	return added, doc.Save()
 }
 
 // Families are DoomRunner's engine families, which decide the command-line flags used.

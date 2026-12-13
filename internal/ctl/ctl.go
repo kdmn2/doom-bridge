@@ -172,20 +172,18 @@ func (c *Controller) UpdateLauncherEntries() (portlaunch.Result, error) {
 		return portlaunch.Result{}, err
 	}
 	owned := append(append([]string{}, st.Groups...), cfg.Section)
-	if cfg.Standalone {
-		// The base file is doom-bridge's own: bring its settings up to date too.
-		name := ""
-		if id, err := doc.PickEngine(cfg.Engine); err == nil {
-			for _, e := range doc.Engines() {
-				if e.ID == id {
-					name = e.Name
-				}
+	// The base file is doom-bridge's own: bring its settings up to date too.
+	name := ""
+	if id, err := doc.PickEngine(cfg.Engine); err == nil {
+		for _, e := range doc.Engines() {
+			if e.ID == id {
+				name = e.Name
 			}
 		}
-		standalone.Finish(doc, cfg, name, owned)
-		if err := doc.Save(); err != nil {
-			return portlaunch.Result{}, err
-		}
+	}
+	standalone.Finish(doc, cfg, name, owned)
+	if err := doc.Save(); err != nil {
+		return portlaunch.Result{}, err
 	}
 	return portlaunch.Update(doc, cfg, owned)
 }

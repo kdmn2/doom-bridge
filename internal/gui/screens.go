@@ -38,6 +38,9 @@ func singleLine(text string) widget.Editor {
 func (u *ui) loadPorts() {
 	u.portRows = nil
 	for _, p := range u.c.Config().Ports {
+		if runner.ProgramProblem(p.Path) != "" {
+			continue // gone or not executable: not available on this device
+		}
 		u.portRows = append(u.portRows, newPortUI(p))
 	}
 	u.portStatus = ""

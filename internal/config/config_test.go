@@ -12,14 +12,10 @@ func TestParseEnv(t *testing.T) {
 	}
 }
 
-func TestEffectivePath(t *testing.T) {
-	c := Config{OptionsPath: "/x/options.json", LibraryDir: "/lib"}
-	if c.EffectiveOptionsPath() != "/x/options.json" {
-		t.Fatal("legacy path")
-	}
-	c.Standalone = true
-	if c.EffectiveOptionsPath() != filepath.Join("/lib", "launchers", "doom-bridge.json") {
-		t.Fatal(c.EffectiveOptionsPath())
+func TestStandalonePathAndPorts(t *testing.T) {
+	c := Config{LibraryDir: "/lib"}
+	if c.StandalonePath() != filepath.Join("/lib", "launchers", "doom-bridge.json") {
+		t.Fatal(c.StandalonePath())
 	}
 	c.Ports = []Port{{Name: "UZDoom"}}
 	if c.PortByName("uzdoom") == nil || c.PortByName("nope") != nil {

@@ -16,13 +16,11 @@ type Config struct {
 	ServerURL         string `json:"server_url"`          // e.g. http://192.168.1.10:8080
 	Token             string `json:"token"`               // read-only API bearer token
 	LibraryDir        string `json:"library_dir"`         // where downloaded files live
-	OptionsPath       string `json:"options_path"`        // DoomRunnerPlus options.json that couch-doom reads
+	OptionsPath       string `json:"options_path"`        // DoomRunnerPlus options.json, only read by the one-time import
 	CouchDoomStateDir string `json:"couchdoom_state_dir"` // folder holding couch-doom's descriptions.json
 	CouchDoomPath     string `json:"couchdoom_path"`      // couch-doom program the Open button starts
-	PortLaunchers     bool   `json:"port_launchers"`      // list one couch-doom launcher entry per source port
 	SharedSaves       bool   `json:"shared_saves"`        // true: all maps share the engine's save folder
-	Standalone        bool   `json:"standalone"`          // keep doom-bridge's own presets file instead of DoomRunnerPlus's
-	IWADDir           string `json:"iwad_dir"`            // folder with the IWADs (standalone mode)
+	IWADDir           string `json:"iwad_dir"`            // folder with the IWADs
 	Ports             []Port `json:"ports"`               // source ports (standalone mode and launcher settings)
 	Launch            Launch `json:"launch"`
 	DefaultIWAD       string `json:"default_iwad"`   // IWAD file name used when a map names none; empty = DOOM2.WAD
@@ -74,17 +72,9 @@ func ParseEnv(text string) map[string]string {
 	return out
 }
 
-// StandalonePath is the presets file doom-bridge keeps itself when DoomRunnerPlus is not used.
+// StandalonePath is the presets file doom-bridge keeps itself.
 func (c Config) StandalonePath() string {
 	return filepath.Join(c.LibraryDir, "launchers", "doom-bridge.json")
-}
-
-// EffectiveOptionsPath is the options file presets are written to.
-func (c Config) EffectiveOptionsPath() string {
-	if c.Standalone {
-		return c.StandalonePath()
-	}
-	return c.OptionsPath
 }
 
 // PortByName finds a configured port, ignoring case.

@@ -75,16 +75,15 @@ type ui struct {
 	laterBtn widget.Clickable
 
 	// actions
-	syncBtn    widget.Clickable
-	cancelBtn  widget.Clickable
-	settings   widget.Clickable
-	exitBtn    widget.Clickable
-	findBtn    widget.Clickable
-	openBtn    widget.Clickable
-	sepSaves   widget.Bool
-	portLaunch widget.Bool
-	launchBtn  widget.Clickable
-	msg        string
+	syncBtn   widget.Clickable
+	cancelBtn widget.Clickable
+	settings  widget.Clickable
+	exitBtn   widget.Clickable
+	findBtn   widget.Clickable
+	openBtn   widget.Clickable
+	sepSaves  widget.Bool
+	launchBtn widget.Clickable
+	msg       string
 
 	// settings
 	fields    []*field
@@ -95,12 +94,10 @@ type ui struct {
 	setList   widget.List
 	engines   []runner.Engine // detected in DoomRunnerPlus's options.json
 	engAuto   string          // engine used when none is chosen
-	engErr    string
-	engChoice widget.Enum // key: engine name, "" = automatic
+	engChoice widget.Enum     // key: engine name, "" = automatic
 
 	// settings sub-screens
 	portsNav, launchNav, importBtn, scanBtn, addBtn, screenDone widget.Clickable
-	standalone                                                  widget.Bool
 	portRows                                                    []*portUI
 	portList, launchList                                        widget.List
 	portStatus                                                  string
@@ -138,10 +135,10 @@ func Run(c *ctl.Controller) {
 	mk("Engine for new presets (blank = automatic)", "uzdoom", func(c ctlCfg) string { return c.Engine })
 	mk("IWAD when a map names none (blank = DOOM2.WAD)", "DOOM2.WAD", func(c ctlCfg) string { return c.DefaultIWAD })
 	mk("Download folder", "", func(c ctlCfg) string { return c.LibraryDir })
-	mk("DoomRunnerPlus options.json", "", func(c ctlCfg) string { return c.OptionsPath })
+	mk("DoomRunnerPlus options.json (only used by the one-time import)", "", func(c ctlCfg) string { return c.OptionsPath })
 	mk("couch-doom state folder (found automatically)", "", func(c ctlCfg) string { return c.CouchDoomStateDir })
 	mk("couch-doom program (found automatically)", "", func(c ctlCfg) string { return c.CouchDoomPath })
-	mk("IWAD folder (standalone mode: the folder with DOOM2.WAD and friends)", "/home/deck/Documents/doom/iwad", func(c ctlCfg) string { return c.IWADDir })
+	mk("IWAD folder (the folder with DOOM2.WAD and friends)", "/home/deck/Documents/doom/iwad", func(c ctlCfg) string { return c.IWADDir })
 	u.token.SingleLine = true
 	u.token.Mask = '•'
 	u.loadSettings()
@@ -233,15 +230,13 @@ func (u *ui) dp(v float32) unit.Dp { return unit.Dp(v * u.scale) }
 func (u *ui) loadSettings() {
 	cfg := u.c.Config()
 	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir, cfg.CouchDoomPath, cfg.IWADDir}
-	u.standalone.Value = cfg.Standalone
 	u.sepSaves.Value = !cfg.SharedSaves
-	u.portLaunch.Value = cfg.PortLaunchers
 	for _, f := range u.fields {
 		f.editor.SetText(f.get(cc))
 	}
 	u.token.SetText("")
 	u.tokenSet = cfg.Token != ""
-	u.detectEngines(cfg.OptionsPath)
+	u.detectEngines()
 }
 
 // saveSettings stores what is typed on the settings screen.
@@ -253,9 +248,7 @@ func (u *ui) saveSettings() error {
 	tok := strings.TrimSpace(u.token.Text())
 	err := u.c.Update(func(c *config.Config) {
 		c.ServerURL, c.Engine, c.DefaultIWAD, c.LibraryDir, c.OptionsPath, c.CouchDoomStateDir, c.CouchDoomPath, c.IWADDir = vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6], vals[7]
-		c.Standalone = u.standalone.Value
 		c.SharedSaves = !u.sepSaves.Value
-		c.PortLaunchers = u.portLaunch.Value
 		if tok != "" {
 			c.Token = tok
 		}
@@ -263,10 +256,10 @@ func (u *ui) saveSettings() error {
 	if err != nil {
 		return err
 	}
-	if cfg := u.c.Config(); cfg.Standalone && len(cfg.Ports) == 0 {
+	if len(u.c.Config().Ports) == 0 {
 		u.c.ScanPorts() // nothing to launch with yet: look on this device
 	}
-	u.detectEngines(u.c.Config().OptionsPath)
+	u.detectEngines()
 	u.token.SetText("")
 	u.tokenSet = u.c.Config().Token != ""
 	return nil
@@ -293,53 +286,32 @@ func (u *ui) updateLauncherEntries() {
 	}
 }
 
-// findPorts (beta) scans this device for source ports and registers the missing ones in
-// DoomRunnerPlus's options.json.
+// findPorts scans this device for source ports; ports that are gone or not executable are dropped.
 func (u *ui) findPorts() {
-	path := strings.TrimSpace(u.fields[4].editor.Text())
-	if path == "" {
-		path = u.c.Config().OptionsPath
-	}
-	var added []string
-	var err error
-	if u.c.Config().Standalone {
-		added, err = u.c.ScanPorts()
-	} else {
-		added, err = runner.RegisterPorts(path)
-	}
+	added, err := u.c.ScanPorts()
 	switch {
 	case err != nil:
-		u.setStatus = "Could not add source ports: " + err.Error()
+		u.setStatus = "Could not scan for source ports: " + err.Error()
 	case len(added) == 0:
 		u.setStatus = "No new source ports found on this device."
 	default:
 		u.setStatus = "Added: " + strings.Join(added, ", ")
 	}
-	u.detectEngines(path)
+	u.detectEngines()
 }
 
-// detectEngines lists the source ports DoomRunnerPlus knows, so one can be picked instead of typed.
-func (u *ui) detectEngines(optionsPath string) {
-	if p := strings.TrimSpace(u.fields[4].editor.Text()); p != "" {
-		optionsPath = p
-	}
-	u.engines, u.engAuto, u.engErr = nil, "", ""
-	if cfg := u.c.Config(); cfg.Standalone {
-		// doom-bridge's own port list is the source of truth here.
-		u.engines = standalone.Engines(cfg)
-		doc := runner.NewDoc("")
-		doc.SetEngines(u.engines)
-		if id, err := doc.PickEngine(""); err == nil {
-			for _, e := range doc.Engines() {
-				if e.ID == id {
-					u.engAuto = e.Name
-				}
+// detectEngines lists the source ports that are available on this device, so one can be picked.
+func (u *ui) detectEngines() {
+	u.engines, u.engAuto = nil, ""
+	u.engines = standalone.Engines(u.c.Config())
+	doc := runner.NewDoc("")
+	doc.SetEngines(u.engines)
+	if id, err := doc.PickEngine(""); err == nil {
+		for _, e := range doc.Engines() {
+			if e.ID == id {
+				u.engAuto = e.Name
 			}
 		}
-	} else if engines, auto, err := runner.DetectEngines(optionsPath); err != nil {
-		u.engErr = err.Error()
-	} else {
-		u.engines, u.engAuto = engines, auto
 	}
 	u.engChoice.Value = strings.TrimSpace(u.fields[1].editor.Text())
 }
@@ -724,9 +696,6 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 			return u.editorRow(gtx, f.label, f.hint, &f.editor)
 		})
-		if i == 1 && u.engErr != "" {
-			rows = append(rows, u.label("Could not read source ports from DoomRunnerPlus: "+u.engErr, muted, 13))
-		}
 	}
 	// Beta: insert the scan button right after the engine row.
 	at := 3 // title, server URL, engine row
@@ -736,9 +705,9 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 	scan := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.button(gtx, &u.findBtn, "Find source ports on this device (beta)", false, true)
+				return u.button(gtx, &u.findBtn, "Find source ports on this device", false, true)
 			}),
-			layout.Rigid(u.label("Adds ports found in ~/Apps, ~/Games, ~/Documents/games, ~/.local/bin and PATH to DoomRunnerPlus. Close DoomRunnerPlus first.", muted, 13)),
+			layout.Rigid(u.label("Adds ports found in ~/Apps, ~/Games, ~/Documents, ~/.local/bin and PATH, and drops listed ports that are gone or not executable.", muted, 13)),
 		)
 	}
 	rows = append(rows[:at], append([]layout.Widget{scan}, rows[at:]...)...)
@@ -751,23 +720,15 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				cb := material.CheckBox(u.th, &u.portLaunch, "List each source port as a launcher in couch-doom (updated at every sync)")
-				cb.TextSize = unit.Sp(16 * u.scale)
-				cb.Size = u.dp(28)
-				return cb.Layout(gtx)
-			}),
-			layout.Rigid(layout.Spacer{Height: u.dp(6)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.button(gtx, &u.launchBtn, "Create launcher entries now", false, true)
 			}),
 			layout.Rigid(u.label("Writes <download folder>/launchers/<port>.json and lists them under Choose launcher in couch-doom, so you pick the source port there.", muted, 13)),
 		)
 	})
 	rows = append(rows, u.card(u.stack(
-		u.check(&u.standalone, "Don't use DoomRunnerPlus: doom-bridge keeps its own presets file (applies at the next sync)"),
-		u.label("Your ports and IWAD folder come from the Source ports screen and the IWAD folder above. Presets are written to <download folder>/launchers/doom-bridge.json, which couch-doom lists as a launcher.", muted, 13),
+		u.label("Presets are written to <download folder>/launchers/doom-bridge.json, next to one file per source port; couch-doom lists them under Choose launcher. Ports come from the Source ports screen.", muted, 13),
 		func(gtx layout.Context) layout.Dimensions {
-			return u.button(gtx, &u.importBtn, "Import ports, IWADs and presets from DoomRunnerPlus", false, true)
+			return u.button(gtx, &u.importBtn, "One-time import of ports, IWAD folder and presets from DoomRunnerPlus", false, true)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -830,7 +791,7 @@ func (u *ui) engineChooser(gtx layout.Context) layout.Dimensions {
 		known = known || e.Name == u.engChoice.Value
 	}
 	if v := u.engChoice.Value; v != "" && !known {
-		children = append(children, radio(v, v+"  (not in DoomRunnerPlus)"))
+		children = append(children, radio(v, v+"  (not available on this device)"))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }

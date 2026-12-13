@@ -37,11 +37,9 @@ func Update(doc *runner.Doc, cfg config.Config, ownedTitles []string) (Result, e
 	root := filepath.Join(libraryDir, "launchers")
 	var paths []string
 	want := map[string]bool{}
-	if cfg.Standalone {
-		// doom-bridge's own presets file lives in the same folder and is listed too.
-		paths = append(paths, cfg.StandalonePath())
-		want[strings.ToLower(filepath.Base(cfg.StandalonePath()))] = true
-	}
+	// doom-bridge's own presets file lives in the same folder and is listed too.
+	paths = append(paths, cfg.StandalonePath())
+	want[strings.ToLower(filepath.Base(cfg.StandalonePath()))] = true
 	for _, e := range doc.Engines() {
 		if why := runner.ProgramProblem(e.Path); why != "" {
 			res.Skipped = append(res.Skipped, e.Name+": "+why) // e.g. a leftover entry for a removed port

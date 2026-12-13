@@ -33,15 +33,9 @@ func Engines(cfg config.Config) []runner.Engine {
 	return out
 }
 
-// Open returns the document presets are written to: DoomRunnerPlus's file normally, or in
-// standalone mode doom-bridge's own file, created or refreshed from the configuration.
+// Open returns the document presets are written to: doom-bridge's own file, created or
+// refreshed from the configuration.
 func Open(cfg config.Config) (*runner.Doc, error) {
-	if !cfg.Standalone {
-		if cfg.OptionsPath == "" || !fsutil.Exists(cfg.OptionsPath) {
-			return nil, errors.New("DoomRunnerPlus options.json not found (" + cfg.OptionsPath + "); set it in Settings, or switch to standalone mode")
-		}
-		return runner.Load(cfg.OptionsPath)
-	}
 	path := cfg.StandalonePath()
 	var doc *runner.Doc
 	if fsutil.Exists(path) {
@@ -102,6 +96,7 @@ func Import(cfg config.Config) (config.Config, error) {
 // left as they are) and returns the names added.
 func Scan(cfg config.Config) (config.Config, []string) {
 	home := fsutil.Home()
+	cfg = Prune(cfg)
 	var added []string
 	for _, f := range runner.ScanPorts(home, filepath.SplitList(os.Getenv("PATH"))) {
 		if cfg.PortByName(f.Name) != nil {
@@ -111,6 +106,19 @@ func Scan(cfg config.Config) (config.Config, []string) {
 		added = append(added, f.Name)
 	}
 	return cfg, added
+}
+
+// Prune drops ports whose program is gone or is not executable, so only ports that really
+// exist on this device are listed and launched.
+func Prune(cfg config.Config) config.Config {
+	var keep []config.Port
+	for _, p := range cfg.Ports {
+		if runner.ProgramProblem(p.Path) == "" {
+			keep = append(keep, p)
+		}
+	}
+	cfg.Ports = keep
+	return cfg
 }
 
 // AddPort adds a program by path, guessing its name, family and config folder.
