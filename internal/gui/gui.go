@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gioui.org/app"
+	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
@@ -21,6 +22,7 @@ import (
 	"doom-bridge/internal/config"
 	"doom-bridge/internal/ctl"
 	"doom-bridge/internal/dwm"
+	"doom-bridge/internal/runner"
 	"doom-bridge/internal/update"
 )
 
@@ -71,6 +73,7 @@ type ui struct {
 	syncBtn   widget.Clickable
 	cancelBtn widget.Clickable
 	settings  widget.Clickable
+	exitBtn   widget.Clickable
 	msg       string
 
 	// settings
@@ -80,6 +83,10 @@ type ui struct {
 	saveBtn   widget.Clickable
 	backBtn   widget.Clickable
 	setList   widget.List
+	engines   []runner.Engine // detected in DoomRunnerPlus's options.json
+	engAuto   string          // engine used when none is chosen
+	engErr    string
+	engChoice widget.Enum // key: engine name, "" = automatic
 	setStatus string
 }
 
@@ -206,6 +213,22 @@ func (u *ui) loadSettings() {
 	}
 	u.token.SetText("")
 	u.tokenSet = cfg.Token != ""
+	u.detectEngines(cfg.OptionsPath)
+}
+
+// detectEngines lists the source ports DoomRunnerPlus knows, so one can be picked instead of typed.
+func (u *ui) detectEngines(optionsPath string) {
+	if p := strings.TrimSpace(u.fields[4].editor.Text()); p != "" {
+		optionsPath = p
+	}
+	u.engines, u.engAuto, u.engErr = nil, "", ""
+	engines, auto, err := runner.DetectEngines(optionsPath)
+	if err != nil {
+		u.engErr = err.Error()
+	} else {
+		u.engines, u.engAuto = engines, auto
+	}
+	u.engChoice.Value = strings.TrimSpace(u.fields[1].editor.Text())
 }
 
 func (u *ui) reload() {
@@ -326,9 +349,18 @@ func (u *ui) handle(gtx layout.Context) {
 			u.setStatus = "Could not save: " + err.Error()
 		} else {
 			u.setStatus = "Saved"
+			u.detectEngines(u.c.Config().OptionsPath)
 			u.token.SetText("")
 			u.tokenSet = u.c.Config().Token != ""
 		}
+	}
+	for u.exitBtn.Clicked(gtx) {
+		if !u.c.Job().Running {
+			u.w.Perform(system.ActionClose)
+		}
+	}
+	if u.screen == screenSettings && u.engChoice.Update(gtx) {
+		u.fields[1].editor.SetText(u.engChoice.Value)
 	}
 	for u.updBtn.Clicked(gtx) {
 		if u.upd != nil && !u.updBusy && !u.c.Job().Running {
@@ -409,6 +441,10 @@ func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
 				layout.Flexed(1, u.label("Doom Bridge", u.th.Palette.Fg, 26)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.button(gtx, &u.settings, "Settings", false, !job.Running)
+				}),
+				layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.button(gtx, &u.exitBtn, "Exit", false, !job.Running)
 				}))
 		}),
 		layout.Rigid(gap),
@@ -505,7 +541,7 @@ func (u *ui) logView(gtx layout.Context, job ctl.Job) layout.Dimensions {
 	}
 	lines := job.Log
 	return layout.Inset{Top: u.dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		h := gtx.Dp(u.dp(150))
+		h := gtx.Dp(u.dp(84))
 		gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 		return u.list(&u.logList).Layout(gtx, len(lines), func(gtx layout.Context, i int) layout.Dimensions {
 			return u.label(lines[i], muted, 13)(gtx)
@@ -532,11 +568,11 @@ func (u *ui) collectionList(gtx layout.Context, busy bool) layout.Dimensions {
 		if len(col.PackageIDs) == 1 {
 			plural = ""
 		}
-		return layout.Inset{Bottom: u.dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Bottom: u.dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			cb := material.CheckBox(u.th, b, fmt.Sprintf("%s  ·  %d map%s", col.Name, len(col.PackageIDs), plural))
 			cb.TextSize = unit.Sp(19 * u.scale)
 			cb.Size = u.dp(34)
-			return layout.Inset{Top: u.dp(8), Bottom: u.dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: u.dp(4), Bottom: u.dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				if col.Description == "" {
 					return cb.Layout(gtx)
 				}
@@ -553,11 +589,18 @@ func (u *ui) collectionList(gtx layout.Context, busy bool) layout.Dimensions {
 
 func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 	rows := []layout.Widget{u.label("Settings", u.th.Palette.Fg, 26)}
-	for _, f := range u.fields {
+	for i, f := range u.fields {
 		f := f
+		if i == 1 && len(u.engines) > 0 {
+			rows = append(rows, u.engineChooser)
+			continue
+		}
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 			return u.editorRow(gtx, f.label, f.hint, &f.editor)
 		})
+		if i == 1 && u.engErr != "" {
+			rows = append(rows, u.label("Could not read source ports from DoomRunnerPlus: "+u.engErr, muted, 13))
+		}
 	}
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		label := "API token"
@@ -578,6 +621,39 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 	return u.list(&u.setList).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		return layout.Inset{Bottom: u.dp(12)}.Layout(gtx, rows[i])
 	})
+}
+
+// engineChooser lists the source ports found in DoomRunnerPlus as radio buttons.
+func (u *ui) engineChooser(gtx layout.Context) layout.Dimensions {
+	radio := func(key, text string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			r := material.RadioButton(u.th, &u.engChoice, key, text)
+			r.TextSize = unit.Sp(17 * u.scale)
+			r.Size = u.dp(28)
+			return layout.Inset{Top: u.dp(4), Bottom: u.dp(4)}.Layout(gtx, r.Layout)
+		})
+	}
+	auto := "Automatic"
+	if u.engAuto != "" {
+		auto += " (" + u.engAuto + ")"
+	}
+	children := []layout.FlexChild{
+		layout.Rigid(u.label("Engine for new presets (source ports found in DoomRunnerPlus)", muted, 14)),
+		radio("", auto),
+	}
+	known := false
+	for _, e := range u.engines {
+		label := e.Name
+		if e.Family != "" {
+			label += "  ·  " + e.Family
+		}
+		children = append(children, radio(e.Name, label))
+		known = known || e.Name == u.engChoice.Value
+	}
+	if v := u.engChoice.Value; v != "" && !known {
+		children = append(children, radio(v, v+"  (not in DoomRunnerPlus)"))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 func (u *ui) editorRow(gtx layout.Context, label, hint string, ed *widget.Editor) layout.Dimensions {

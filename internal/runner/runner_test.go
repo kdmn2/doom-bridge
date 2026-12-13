@@ -130,3 +130,19 @@ func TestReplaceGroups(t *testing.T) {
 		t.Fatalf("collision %v", titles)
 	}
 }
+
+func TestDetectEngines(t *testing.T) {
+	engines, auto, err := DetectEngines("testdata/options.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(engines) != 5 || engines[2].Name != "uzdoom" {
+		t.Fatalf("engines = %+v", engines)
+	}
+	if auto != "uzdoom" {
+		t.Fatalf("auto = %q", auto)
+	}
+	if _, _, err := DetectEngines("testdata/missing.json"); err == nil {
+		t.Fatal("expected error")
+	}
+}

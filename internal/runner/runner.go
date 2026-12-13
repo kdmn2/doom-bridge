@@ -70,6 +70,24 @@ func (d *Doc) Engines() []Engine {
 
 var portName = regexp.MustCompile(`(?i)(uz|gz|vk|lz|z)do+m`)
 
+// DetectEngines reads the engines (source ports) configured in the DoomRunnerPlus options file
+// at path, and the name of the one that would be used for new presets when none is preferred.
+func DetectEngines(path string) (engines []Engine, auto string, err error) {
+	doc, err := Load(path)
+	if err != nil {
+		return nil, "", err
+	}
+	engines = doc.Engines()
+	if id, err := doc.PickEngine(""); err == nil {
+		for _, e := range engines {
+			if e.ID == id {
+				auto = e.Name
+			}
+		}
+	}
+	return engines, auto, nil
+}
+
 // PickEngine chooses the engine for new presets.
 //
 // A configured preferred engine (id or name) must exist: if it does not, an error lists
