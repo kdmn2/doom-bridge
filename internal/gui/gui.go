@@ -72,14 +72,16 @@ type ui struct {
 	laterBtn widget.Clickable
 
 	// actions
-	syncBtn   widget.Clickable
-	cancelBtn widget.Clickable
-	settings  widget.Clickable
-	exitBtn   widget.Clickable
-	findBtn   widget.Clickable
-	openBtn   widget.Clickable
-	sepSaves  widget.Bool
-	msg       string
+	syncBtn    widget.Clickable
+	cancelBtn  widget.Clickable
+	settings   widget.Clickable
+	exitBtn    widget.Clickable
+	findBtn    widget.Clickable
+	openBtn    widget.Clickable
+	sepSaves   widget.Bool
+	portLaunch widget.Bool
+	launchBtn  widget.Clickable
+	msg        string
 
 	// settings
 	fields    []*field
@@ -215,12 +217,55 @@ func (u *ui) loadSettings() {
 	cfg := u.c.Config()
 	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir, cfg.CouchDoomPath}
 	u.sepSaves.Value = !cfg.SharedSaves
+	u.portLaunch.Value = cfg.PortLaunchers
 	for _, f := range u.fields {
 		f.editor.SetText(f.get(cc))
 	}
 	u.token.SetText("")
 	u.tokenSet = cfg.Token != ""
 	u.detectEngines(cfg.OptionsPath)
+}
+
+// saveSettings stores what is typed on the settings screen.
+func (u *ui) saveSettings() error {
+	vals := make([]string, len(u.fields))
+	for i, f := range u.fields {
+		vals[i] = strings.TrimSpace(f.editor.Text())
+	}
+	tok := strings.TrimSpace(u.token.Text())
+	err := u.c.Update(func(c *config.Config) {
+		c.ServerURL, c.Engine, c.DefaultIWAD, c.LibraryDir, c.OptionsPath, c.CouchDoomStateDir, c.CouchDoomPath = vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6]
+		c.SharedSaves = !u.sepSaves.Value
+		c.PortLaunchers = u.portLaunch.Value
+		if tok != "" {
+			c.Token = tok
+		}
+	})
+	if err != nil {
+		return err
+	}
+	u.detectEngines(u.c.Config().OptionsPath)
+	u.token.SetText("")
+	u.tokenSet = u.c.Config().Token != ""
+	return nil
+}
+
+// updateLauncherEntries writes one couch-doom launcher entry per source port right now.
+func (u *ui) updateLauncherEntries() {
+	// Save first so the checkbox and folders typed above are what gets used.
+	if err := u.saveSettings(); err != nil {
+		u.setStatus = "Could not save: " + err.Error()
+		return
+	}
+	r, err := u.c.UpdateLauncherEntries()
+	switch {
+	case err != nil:
+		u.setStatus = "Could not create launcher entries: " + err.Error()
+	case r.Note != "":
+		u.setStatus = r.Note
+	default:
+		u.setStatus = "couch-doom launchers: " + strings.Join(r.Written, ", ") + ". Use Choose launcher in couch-doom."
+	}
 }
 
 // findPorts (beta) scans this device for source ports and registers the missing ones in
@@ -360,25 +405,10 @@ func (u *ui) handle(gtx layout.Context) {
 		u.reload()
 	}
 	for u.saveBtn.Clicked(gtx) {
-		vals := make([]string, len(u.fields))
-		for i, f := range u.fields {
-			vals[i] = strings.TrimSpace(f.editor.Text())
-		}
-		tok := strings.TrimSpace(u.token.Text())
-		err := u.c.Update(func(c *config.Config) {
-			c.ServerURL, c.Engine, c.DefaultIWAD, c.LibraryDir, c.OptionsPath, c.CouchDoomStateDir, c.CouchDoomPath = vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6]
-			c.SharedSaves = !u.sepSaves.Value
-			if tok != "" {
-				c.Token = tok
-			}
-		})
-		if err != nil {
+		if err := u.saveSettings(); err != nil {
 			u.setStatus = "Could not save: " + err.Error()
 		} else {
 			u.setStatus = "Saved"
-			u.detectEngines(u.c.Config().OptionsPath)
-			u.token.SetText("")
-			u.tokenSet = u.c.Config().Token != ""
 		}
 	}
 	for u.openBtn.Clicked(gtx) {
@@ -387,6 +417,9 @@ func (u *ui) handle(gtx layout.Context) {
 				u.msg = "Could not start couch-doom: " + err.Error()
 			}
 		}
+	}
+	for u.launchBtn.Clicked(gtx) {
+		u.updateLauncherEntries()
 	}
 	for u.findBtn.Clicked(gtx) {
 		u.findPorts()
@@ -666,6 +699,21 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 		cb.TextSize = unit.Sp(16 * u.scale)
 		cb.Size = u.dp(28)
 		return cb.Layout(gtx)
+	})
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				cb := material.CheckBox(u.th, &u.portLaunch, "List each source port as a launcher in couch-doom (updated at every sync)")
+				cb.TextSize = unit.Sp(16 * u.scale)
+				cb.Size = u.dp(28)
+				return cb.Layout(gtx)
+			}),
+			layout.Rigid(layout.Spacer{Height: u.dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.button(gtx, &u.launchBtn, "Create launcher entries now", false, true)
+			}),
+			layout.Rigid(u.label("Writes <download folder>/launchers/<port>/options.json and lists them under Choose launcher in couch-doom, so you pick the source port there.", muted, 13)),
+		)
 	})
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		label := "API token"

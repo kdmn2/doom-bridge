@@ -13,6 +13,8 @@ import (
 	"doom-bridge/internal/couchdoom"
 	"doom-bridge/internal/dwm"
 	"doom-bridge/internal/fsutil"
+	"doom-bridge/internal/portlaunch"
+	"doom-bridge/internal/runner"
 	"doom-bridge/internal/state"
 	"doom-bridge/internal/syncer"
 )
@@ -155,4 +157,19 @@ func (c *Controller) Start(selected []string, deleteFiles bool) error {
 		})
 	}()
 	return nil
+}
+
+// UpdateLauncherEntries writes the per-source-port launcher files and lists them in couch-doom,
+// using the groups of the last sync. It returns the engine names written and any note.
+func (c *Controller) UpdateLauncherEntries() (portlaunch.Result, error) {
+	cfg := c.Config()
+	doc, err := runner.Load(cfg.OptionsPath)
+	if err != nil {
+		return portlaunch.Result{}, err
+	}
+	st, err := state.Load(config.DataDir())
+	if err != nil {
+		return portlaunch.Result{}, err
+	}
+	return portlaunch.Update(doc, cfg.LibraryDir, cfg.CouchDoomStateDir, append(append([]string{}, st.Groups...), cfg.Section))
 }

@@ -19,6 +19,7 @@ type Config struct {
 	OptionsPath       string `json:"options_path"`        // DoomRunnerPlus options.json that couch-doom reads
 	CouchDoomStateDir string `json:"couchdoom_state_dir"` // folder holding couch-doom's descriptions.json
 	CouchDoomPath     string `json:"couchdoom_path"`      // couch-doom program the Open button starts
+	PortLaunchers     bool   `json:"port_launchers"`      // list one couch-doom launcher entry per source port
 	SharedSaves       bool   `json:"shared_saves"`        // true: all maps share the engine's save folder
 	DefaultIWAD       string `json:"default_iwad"`        // IWAD file name used when a map names none; empty = DOOM2.WAD
 	Engine            string `json:"engine"`              // engine name or id for new presets; empty = automatic

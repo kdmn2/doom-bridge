@@ -45,6 +45,17 @@ Publish a version with `scripts/release.sh v1.2.3` (needs `gh` and Docker; the r
   save folder), so maps no longer overwrite each other's saves. Untick the option in Settings to
   keep the old shared folder. Existing saves are not moved.
 
+## Choosing the source port from couch-doom
+
+couch-doom only looks for `options.json` in a few fixed places and lists anything else that is in
+`[added_launchers]` of its `state/settings.ini`. With **List each source port as a launcher in
+couch-doom** ticked in Settings (or the **Create launcher entries now** button), doom-bridge writes
+`<download folder>/launchers/<port>/options.json` for every installed engine in DoomRunnerPlus. Each is a copy of
+your `options.json` in which the doom-bridge presets launch with that port; your own presets are left as
+they are. The copies are listed in that `[added_launchers]` section (other lines of the file are kept, and
+`settings.ini.bridge-bak` holds the previous version), so **Choose launcher** in couch-doom shows one row per
+port. The copies are rebuilt at every sync. Close couch-doom first; it rewrites its settings on exit. DoomRunnerPlus has to store absolute paths.
+
 ## What a sync does
 
 1. Reads the chosen collections and each package's latest release (the one an admin selected

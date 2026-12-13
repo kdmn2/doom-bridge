@@ -14,6 +14,7 @@ import (
 	"doom-bridge/internal/dwm"
 	"doom-bridge/internal/fetch"
 	"doom-bridge/internal/fsutil"
+	"doom-bridge/internal/portlaunch"
 	"doom-bridge/internal/runner"
 	"doom-bridge/internal/state"
 	"doom-bridge/internal/unpack"
@@ -232,6 +233,17 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 		}
 	} else {
 		warn("couch-doom state folder is not set; descriptions skipped")
+	}
+
+	if d.Cfg.PortLaunchers {
+		if r, err := portlaunch.Update(doc, d.Cfg.LibraryDir, d.Cfg.CouchDoomStateDir, titles); err != nil {
+			warn("couch-doom launchers not updated: %v", err)
+		} else {
+			d.logf("couch-doom launchers: %s", strings.Join(r.Written, ", "))
+			if r.Note != "" {
+				warn("%s", r.Note)
+			}
+		}
 	}
 
 	if d.DeleteFiles {

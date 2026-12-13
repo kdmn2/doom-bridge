@@ -437,6 +437,11 @@ func (d *Doc) Save() error {
 		}
 		pruneBackups(d.Path, 3)
 	}
+	return d.WriteCopy(d.Path)
+}
+
+// WriteCopy writes the document to path without making a backup.
+func (d *Doc) WriteCopy(path string) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "    ")
@@ -444,7 +449,36 @@ func (d *Doc) Save() error {
 	if err := enc.Encode(d.root); err != nil {
 		return err
 	}
-	return fsutil.WriteFileAtomic(d.Path, buf.Bytes(), 0o644)
+	return fsutil.WriteFileAtomic(path, buf.Bytes(), 0o644)
+}
+
+// UsesAbsolutePaths reports whether DoomRunnerPlus stores absolute paths, which a copy of the
+// file in another folder needs (relative ones resolve against the file's own folder).
+func (d *Doc) UsesAbsolutePaths() bool {
+	v, _ := d.root["use_absolute_paths"].(bool)
+	return v
+}
+
+// WithEngine returns a copy of the document in which every preset under the owned separator
+// titles launches with engineID. Presets outside those groups are left alone.
+func (d *Doc) WithEngine(engineID string, owned []string) *Doc {
+	own := map[string]bool{}
+	for _, t := range owned {
+		own[t] = true
+	}
+	cp, _ := deepCopy(d.root).(map[string]any)
+	in := false
+	presets, _ := cp["presets"].([]any)
+	for _, p := range presets {
+		if isSeparator(p) {
+			in = own[sepTitle(p)]
+			continue
+		}
+		if m, _ := p.(map[string]any); m != nil && in {
+			m["selected_engine"] = engineID
+		}
+	}
+	return &Doc{Path: d.Path, root: cp}
 }
 
 func pruneBackups(path string, keep int) {
