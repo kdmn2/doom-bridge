@@ -18,10 +18,19 @@ type Package struct {
 	Dirs      []string       `json:"dirs"`               // library directories used by this package
 }
 
+// SaveBase is what the last successful save sync agreed on for one file.
+type SaveBase struct {
+	Version      int64  `json:"version"`
+	SHA256       string `json:"sha256"`
+	ConflictSHA  string `json:"conflict_sha,omitempty"`  // server hash saved as a conflict copy
+	ConflictFile string `json:"conflict_file,omitempty"` // where that copy is
+}
+
 type State struct {
-	Selected []string           `json:"selected_collections"`
-	Groups   []string           `json:"groups,omitempty"` // separator titles doom-bridge owns in options.json
-	Packages map[string]Package `json:"packages"`         // by packageId
+	Saves    map[string]SaveBase `json:"saves,omitempty"` // by "scope|path"
+	Selected []string            `json:"selected_collections"`
+	Groups   []string            `json:"groups,omitempty"` // separator titles doom-bridge owns in options.json
+	Packages map[string]Package  `json:"packages"`         // by packageId
 	path     string
 }
 

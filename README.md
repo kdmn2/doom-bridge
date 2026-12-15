@@ -45,6 +45,21 @@ Publish a version with `scripts/release.sh v1.2.3` (needs `gh` and Docker; the r
   save formats are incompatible, do not mix theirs. Untick the option in Settings to
   keep the old shared folder. Existing saves are not moved.
 
+## Saves sync
+
+Needs the server's saves API (set `DWM_SAVES_TOKEN_FILE` there; the token is shown on its API page).
+Put the token and this device's name in Settings, then use **Sync saves** or `doom-bridge saves`.
+
+- Syncs each package's save folder (per source port) and each port's `*.ini` / `*.cfg` config files.
+- Files are stored per device. A change on one side is copied to the other; **nothing is deleted** on
+  the server, and a file removed here stays on the server and is not downloaded again.
+- If a file changed on both sides, your file is kept and the server's copy is saved beside it as
+  `<name>.conflict-<device>-<time>`. Delete that copy to keep your file (it is then uploaded), or
+  replace your file with it to take the server's.
+- **Pull** (or `doom-bridge saves pull <device>`) copies another device's files here; your own differing
+  files are kept as `<name>.before-pull-<time>`.
+- Close the game before syncing; the bridge does not check whether a port is running.
+
 ## Source ports and couch-doom launchers
 
 doom-bridge no longer uses DoomRunnerPlus. It keeps its own presets file,

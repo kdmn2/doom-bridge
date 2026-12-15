@@ -20,6 +20,8 @@ type Config struct {
 	CouchDoomStateDir string `json:"couchdoom_state_dir"` // folder holding couch-doom's descriptions.json
 	CouchDoomPath     string `json:"couchdoom_path"`      // couch-doom program the Open button starts
 	SavesDir          string `json:"saves_dir"`           // where saves go; may use ~, <package> and <port>; empty = <library>/saves/<package>/<port>
+	SavesToken        string `json:"saves_token"`         // bearer token of the server's saves API; empty = save sync off
+	DeviceID          string `json:"device_id"`           // name of this device on the server (a-z, 0-9, -); empty = host name
 	SharedSaves       bool   `json:"shared_saves"`        // true: all maps share the engine's save folder
 	IWADDir           string `json:"iwad_dir"`            // folder with the IWADs
 	Ports             []Port `json:"ports"`               // source ports (standalone mode and launcher settings)
@@ -137,6 +139,15 @@ func (c *Config) ApplyDefaults() {
 	if c.LibraryDir == "" {
 		c.LibraryDir = filepath.Join(home, "Games", "doom-bridge")
 	}
+	c.SavesToken = strings.TrimSpace(c.SavesToken)
+	c.DeviceID = Slug(c.DeviceID)
+	if c.DeviceID == "" {
+		host, _ := os.Hostname()
+		c.DeviceID = Slug(host)
+	}
+	if c.DeviceID == "" {
+		c.DeviceID = "device"
+	}
 	if c.Listen == "" {
 		c.Listen = "127.0.0.1:8765"
 	}
@@ -185,4 +196,28 @@ func (c Config) SaveDir(pkg, port string) string {
 		t = strings.ReplaceAll(t, "<port>", "default")
 	}
 	return filepath.Clean(strings.ReplaceAll(t, "<port>", fsutil.SafeName(port)))
+}
+
+// Slug turns a name into the lowercase letters, digits and hyphens the saves API accepts as a
+// device or port key (at most 40 characters). It may return an empty string.
+func Slug(name string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			dash = false
+		default:
+			if !dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			dash = true
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if len(out) > 40 {
+		out = strings.Trim(out[:40], "-")
+	}
+	return out
 }

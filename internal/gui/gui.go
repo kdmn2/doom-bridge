@@ -45,7 +45,7 @@ type field struct {
 	get    func(c ctlCfg) string
 }
 
-type ctlCfg struct{ ServerURL, Engine, DefaultIWAD, LibraryDir, OptionsPath, CouchDoomStateDir, CouchDoomPath, IWADDir, SavesDir string }
+type ctlCfg struct{ ServerURL, Engine, DefaultIWAD, LibraryDir, OptionsPath, CouchDoomStateDir, CouchDoomPath, IWADDir, SavesDir, DeviceID string }
 
 type ui struct {
 	c      *ctl.Controller
@@ -76,6 +76,11 @@ type ui struct {
 
 	// actions
 	syncBtn   widget.Clickable
+	savesBtn  widget.Clickable
+	pullBtn   widget.Clickable
+	pullFrom  widget.Editor
+	savesTok  widget.Editor
+	savesSet  bool
 	cancelBtn widget.Clickable
 	settings  widget.Clickable
 	exitBtn   widget.Clickable
@@ -141,6 +146,10 @@ func Run(c *ctl.Controller) {
 	mk("couch-doom program (found automatically)", "", func(c ctlCfg) string { return c.CouchDoomPath })
 	mk("IWAD folder (the folder with DOOM2.WAD and friends)", "/home/deck/Documents/doom/iwad", func(c ctlCfg) string { return c.IWADDir })
 	mk("Saves folder (empty: <download folder>/saves; may use ~, <package> and <port>)", "~/Documents/games/doom/saves/<package>/<port>", func(c ctlCfg) string { return c.SavesDir })
+	mk("This device's name on the server (letters, digits, hyphens)", "steamdeck", func(c ctlCfg) string { return c.DeviceID })
+	u.pullFrom.SingleLine = true
+	u.savesTok.SingleLine = true
+	u.savesTok.Mask = '•'
 	u.token.SingleLine = true
 	u.token.Mask = '•'
 	u.loadSettings()
@@ -231,13 +240,15 @@ func (u *ui) dp(v float32) unit.Dp { return unit.Dp(v * u.scale) }
 
 func (u *ui) loadSettings() {
 	cfg := u.c.Config()
-	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir, cfg.CouchDoomPath, cfg.IWADDir, cfg.SavesDir}
+	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir, cfg.CouchDoomPath, cfg.IWADDir, cfg.SavesDir, cfg.DeviceID}
 	u.sepSaves.Value = !cfg.SharedSaves
 	for _, f := range u.fields {
 		f.editor.SetText(f.get(cc))
 	}
 	u.token.SetText("")
 	u.tokenSet = cfg.Token != ""
+	u.savesTok.SetText("")
+	u.savesSet = cfg.SavesToken != ""
 	u.detectEngines()
 }
 
@@ -248,8 +259,13 @@ func (u *ui) saveSettings() error {
 		vals[i] = strings.TrimSpace(f.editor.Text())
 	}
 	tok := strings.TrimSpace(u.token.Text())
+	stok := strings.TrimSpace(u.savesTok.Text())
 	err := u.c.Update(func(c *config.Config) {
 		c.ServerURL, c.Engine, c.DefaultIWAD, c.LibraryDir, c.OptionsPath, c.CouchDoomStateDir, c.CouchDoomPath, c.IWADDir, c.SavesDir = vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6], vals[7], vals[8]
+		c.DeviceID = vals[9]
+		if stok != "" {
+			c.SavesToken = stok
+		}
 		c.SharedSaves = !u.sepSaves.Value
 		if tok != "" {
 			c.Token = tok
@@ -264,6 +280,8 @@ func (u *ui) saveSettings() error {
 	u.detectEngines()
 	u.token.SetText("")
 	u.tokenSet = u.c.Config().Token != ""
+	u.savesTok.SetText("")
+	u.savesSet = u.c.Config().SavesToken != ""
 	return nil
 }
 
@@ -482,6 +500,23 @@ func (u *ui) handle(gtx layout.Context) {
 			u.msg = ""
 		}
 	}
+	for u.savesBtn.Clicked(gtx) {
+		if err := u.c.StartSaves(""); err != nil {
+			u.msg = err.Error()
+		} else {
+			u.msg = ""
+		}
+	}
+	for u.pullBtn.Clicked(gtx) {
+		from := strings.TrimSpace(u.pullFrom.Text())
+		if from == "" {
+			u.msg = "Type the name of the device to pull from (see the server's Saves page)."
+		} else if err := u.c.StartSaves(from); err != nil {
+			u.msg = err.Error()
+		} else {
+			u.msg = ""
+		}
+	}
 	for u.cancelBtn.Clicked(gtx) {
 		u.c.Cancel()
 	}
@@ -591,6 +626,26 @@ func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
 				layout.Rigid(layout.Spacer{Width: u.dp(14)}.Layout),
 				layout.Flexed(1, u.statusLine(job)),
 			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if u.c.Config().SavesToken == "" {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Top: u.dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.button(gtx, &u.savesBtn, "Sync saves", false, !job.Running)
+					}),
+					layout.Rigid(layout.Spacer{Width: u.dp(14)}.Layout),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return u.editorRow(gtx, "Pull saves from another device (its name):", "", &u.pullFrom)
+					}),
+					layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.button(gtx, &u.pullBtn, "Pull", false, !job.Running)
+					}),
+				)
+			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !job.Running && !job.Finished || job.Total == 0 {
@@ -750,6 +805,13 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 			label += " (saved; leave blank to keep)"
 		}
 		return u.editorRow(gtx, label, "", &u.token)
+	})
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		label := "Saves token (from the server's API page; enables save sync)"
+		if u.savesSet {
+			label += " (saved; leave blank to keep)"
+		}
+		return u.editorRow(gtx, label, "", &u.savesTok)
 	})
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,

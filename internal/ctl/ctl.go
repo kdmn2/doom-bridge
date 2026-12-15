@@ -5,6 +5,7 @@ package ctl
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"doom-bridge/internal/dwm"
 	"doom-bridge/internal/fsutil"
 	"doom-bridge/internal/portlaunch"
+	"doom-bridge/internal/savesync"
 	"doom-bridge/internal/standalone"
 	"doom-bridge/internal/state"
 	"doom-bridge/internal/syncer"
@@ -150,6 +152,73 @@ func (c *Controller) Start(selected []string, deleteFiles bool) error {
 			j.Running, j.Finished = false, true
 			if res != nil {
 				j.Synced, j.Skipped = res.Synced, res.Skipped
+			}
+			if err != nil {
+				j.Error = err.Error()
+			}
+		})
+	}()
+	return nil
+}
+
+// SaveDevices lists the devices that have saves on the server.
+func (c *Controller) SaveDevices(ctx context.Context) ([]dwm.SaveDevice, error) {
+	cfg := c.Config()
+	if cfg.ServerURL == "" || cfg.SavesToken == "" {
+		return nil, errors.New("set the server URL and the saves token in Settings first")
+	}
+	return dwm.NewSaves(cfg.ServerURL, cfg.SavesToken).Devices(ctx)
+}
+
+// StartSaves syncs saves and config files with the server in the background. With pullFrom set
+// it copies that other device's files here instead. It shares the job log with Start.
+func (c *Controller) StartSaves(pullFrom string) error {
+	c.mu.Lock()
+	if c.job.Running {
+		c.mu.Unlock()
+		return errors.New("a sync is already running")
+	}
+	cfg := c.cfg
+	if cfg.ServerURL == "" || cfg.SavesToken == "" {
+		c.mu.Unlock()
+		return errors.New("set the server URL and the saves token in Settings first")
+	}
+	st, err := state.Load(config.DataDir())
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.cancel = cancel
+	c.job = Job{Running: true}
+	c.mu.Unlock()
+	c.changed()
+
+	go func() {
+		defer cancel()
+		deps := savesync.Deps{
+			Cfg: &cfg, API: dwm.NewSaves(cfg.ServerURL, cfg.SavesToken), State: st,
+			Log: func(m string) { c.mutate(func(j *Job) { j.Log = append(j.Log, m) }) },
+		}
+		var res *savesync.Result
+		var err error
+		if pullFrom != "" {
+			res, err = savesync.Pull(ctx, deps, pullFrom)
+		} else {
+			res, err = savesync.Sync(ctx, deps)
+		}
+		if err == nil {
+			err = st.Save()
+		}
+		c.mutate(func(j *Job) {
+			j.Running, j.Finished = false, true
+			if res != nil {
+				j.Synced, j.Skipped = res.Uploaded+res.Downloaded, res.Conflicts
+				for _, w := range res.Warnings {
+					j.Log = append(j.Log, "Warning: "+w)
+				}
+				j.Log = append(j.Log, fmt.Sprintf("Saves: %d uploaded, %d downloaded, %d conflict(s), %d unchanged",
+					res.Uploaded, res.Downloaded, res.Conflicts, res.Unchanged))
 			}
 			if err != nil {
 				j.Error = err.Error()

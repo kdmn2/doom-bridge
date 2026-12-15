@@ -1,0 +1,229 @@
+package savesync
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"doom-bridge/internal/config"
+	"doom-bridge/internal/dwm"
+	"doom-bridge/internal/state"
+)
+
+// fakeServer mimics the server's version rules for several devices.
+type fakeServer struct {
+	files map[string]*fakeFile // device|scope|path
+}
+type fakeFile struct {
+	data    []byte
+	version int64
+}
+
+func newFake() *fakeServer { return &fakeServer{files: map[string]*fakeFile{}} }
+
+func (f *fakeServer) List(_ context.Context, device string) ([]dwm.SaveItem, error) {
+	var out []dwm.SaveItem
+	for k, v := range f.files {
+		dev, rest, _ := strings.Cut(k, "|")
+		if dev != device {
+			continue
+		}
+		scope, path, _ := strings.Cut(rest, "|")
+		out = append(out, dwm.SaveItem{Scope: scope, Path: path, SHA256: hashBytes(v.data), Version: v.version, ModifiedAt: time.Now().UTC().Format(time.RFC3339)})
+	}
+	return out, nil
+}
+func (f *fakeServer) Get(_ context.Context, device, scope, path string) ([]byte, error) {
+	if v, ok := f.files[device+"|"+scope+"|"+path]; ok {
+		return v.data, nil
+	}
+	return nil, &dwm.APIError{Status: 404}
+}
+func (f *fakeServer) Put(_ context.Context, device, scope, path string, data []byte, _ time.Time, ifVersion int64) (int64, error) {
+	k := device + "|" + scope + "|" + path
+	cur, ok := f.files[k]
+	switch {
+	case !ok && ifVersion == 0:
+		f.files[k] = &fakeFile{data, 1}
+		return 1, nil
+	case ok && ifVersion == cur.version:
+		cur.data, cur.version = data, cur.version+1
+		return cur.version, nil
+	}
+	return 0, dwm.ErrPrecondition
+}
+
+func setup(t *testing.T, device string) (Deps, string) {
+	t.Helper()
+	root := t.TempDir()
+	cfg := &config.Config{DeviceID: device, LibraryDir: root, SavesDir: filepath.Join(root, "saves"),
+		Ports: []config.Port{{Name: "UZDoom", ConfigDir: filepath.Join(root, "uzdoom")}}}
+	st := &state.State{Packages: map[string]state.Package{"pkg_1": {}}}
+	return Deps{Cfg: cfg, State: st}, root
+}
+
+func write(t *testing.T, p, s string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestSyncLifecycle(t *testing.T) {
+	srv := newFake()
+	d, root := setup(t, "steamdeck")
+	d.API = srv
+	save := filepath.Join(root, "saves", "pkg_1", "UZDoom", "save01.zds")
+	ini := filepath.Join(root, "uzdoom", "uzdoom.ini")
+	write(t, save, "save-v1")
+	write(t, ini, "ini-v1")
+	write(t, filepath.Join(root, "uzdoom", "notes.txt"), "not synced")
+
+	res, err := Sync(context.Background(), d)
+	if err != nil || res.Uploaded != 2 || len(srv.files) != 2 {
+		t.Fatalf("first sync: %+v %v files=%d", res, err, len(srv.files))
+	}
+	if _, ok := srv.files["steamdeck|package/pkg_1|uzdoom/save01.zds"]; !ok {
+		t.Fatalf("keys: %v", srv.files)
+	}
+
+	// Nothing changed: nothing transferred.
+	if res, _ = Sync(context.Background(), d); res.Uploaded+res.Downloaded+res.Conflicts != 0 {
+		t.Fatalf("idle sync: %+v", res)
+	}
+
+	// Local change uploads and bumps the version.
+	write(t, save, "save-v2")
+	if res, _ = Sync(context.Background(), d); res.Uploaded != 1 || srv.files["steamdeck|package/pkg_1|uzdoom/save01.zds"].version != 2 {
+		t.Fatalf("local change: %+v", res)
+	}
+
+	// Server-only change (say, restored from a revision) downloads.
+	srv.files["steamdeck|package/pkg_1|uzdoom/save01.zds"].data = []byte("from-server")
+	srv.files["steamdeck|package/pkg_1|uzdoom/save01.zds"].version++
+	if res, _ = Sync(context.Background(), d); res.Downloaded != 1 || read(t, save) != "from-server" {
+		t.Fatalf("server change: %+v %q", res, read(t, save))
+	}
+
+	// Deleting locally never deletes on the server, and is not re-downloaded.
+	os.Remove(save)
+	if res, _ = Sync(context.Background(), d); res.Downloaded != 0 || len(srv.files) != 2 {
+		t.Fatalf("local delete: %+v", res)
+	}
+	if _, err := os.Stat(save); err == nil {
+		t.Fatal("deleted file came back")
+	}
+}
+
+func TestConflictKeepsBothAndResolves(t *testing.T) {
+	srv := newFake()
+	d, root := setup(t, "steamdeck")
+	d.API = srv
+	save := filepath.Join(root, "saves", "pkg_1", "UZDoom", "save01.zds")
+	write(t, save, "base")
+	if _, err := Sync(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	k := "steamdeck|package/pkg_1|uzdoom/save01.zds"
+	srv.files[k].data = []byte("server-edit")
+	srv.files[k].version++
+	write(t, save, "local-edit")
+
+	res, err := Sync(context.Background(), d)
+	if err != nil || res.Conflicts != 1 || len(res.Warnings) != 1 {
+		t.Fatalf("conflict: %+v %v", res, err)
+	}
+	if read(t, save) != "local-edit" {
+		t.Fatal("local file was overwritten")
+	}
+	matches, _ := filepath.Glob(filepath.Join(filepath.Dir(save), "save01.conflict-steamdeck-*.zds"))
+	if len(matches) != 1 || read(t, matches[0]) != "server-edit" {
+		t.Fatalf("conflict copy: %v", matches)
+	}
+	// While the copy exists, nothing more is created and nothing is uploaded.
+	if res, _ = Sync(context.Background(), d); res.Conflicts != 1 || res.Uploaded != 0 {
+		t.Fatalf("second sync: %+v", res)
+	}
+	if m2, _ := filepath.Glob(filepath.Join(filepath.Dir(save), "*.conflict-*")); len(m2) != 1 {
+		t.Fatalf("conflict copies multiplied: %v", m2)
+	}
+	// The conflict copy itself is never uploaded.
+	for key := range srv.files {
+		if strings.Contains(key, "conflict") {
+			t.Fatalf("conflict copy uploaded: %s", key)
+		}
+	}
+	// Deleting the copy means "keep my file": it is uploaded.
+	os.Remove(matches[0])
+	if res, _ = Sync(context.Background(), d); res.Uploaded != 1 || string(srv.files[k].data) != "local-edit" {
+		t.Fatalf("resolve: %+v %q", res, srv.files[k].data)
+	}
+}
+
+func TestPullFromAnotherDevice(t *testing.T) {
+	srv := newFake()
+	a, aroot := setup(t, "desktop")
+	a.API = srv
+	write(t, filepath.Join(aroot, "saves", "pkg_1", "UZDoom", "save01.zds"), "desktop-save")
+	write(t, filepath.Join(aroot, "uzdoom", "uzdoom.ini"), "desktop-ini")
+	if _, err := Sync(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+
+	b, broot := setup(t, "steamdeck")
+	b.API = srv
+	mine := filepath.Join(broot, "saves", "pkg_1", "UZDoom", "save01.zds")
+	write(t, mine, "deck-save")
+	if _, err := Sync(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Pull(context.Background(), b, "desktop")
+	if err != nil || res.Downloaded != 2 {
+		t.Fatalf("pull: %+v %v", res, err)
+	}
+	if read(t, mine) != "desktop-save" {
+		t.Fatalf("pulled content = %q", read(t, mine))
+	}
+	if m, _ := filepath.Glob(mine[:len(mine)-4] + ".before-pull-*.zds"); len(m) != 1 || read(t, m[0]) != "deck-save" {
+		t.Fatalf("local copy not kept: %v", m)
+	}
+	// The source device is untouched, and the next sync uploads under this device.
+	if string(srv.files["desktop|package/pkg_1|uzdoom/save01.zds"].data) != "desktop-save" {
+		t.Fatal("source device changed")
+	}
+	res, _ = Sync(context.Background(), b)
+	if res.Conflicts != 0 || string(srv.files["steamdeck|package/pkg_1|uzdoom/save01.zds"].data) != "desktop-save" {
+		t.Fatalf("post-pull sync: %+v", res)
+	}
+	if _, err := Pull(context.Background(), b, "steamdeck"); err == nil {
+		t.Fatal("pulling from itself must fail")
+	}
+}
+
+func TestResolveRejectsEscapes(t *testing.T) {
+	d, _ := setup(t, "x")
+	ts := targets(d.Cfg, d.State)
+	for _, p := range []string{"uzdoom/../../etc/passwd", "/abs", "uzdoom/a\\b", "a/b/c/d/e"} {
+		if resolve(ts, "package/pkg_1", p) != "" {
+			t.Fatalf("resolved %q", p)
+		}
+	}
+	if resolve(ts, "engine/uzdoom", "sub/uzdoom.ini") != "" {
+		t.Fatal("config scope must be top-level only")
+	}
+}

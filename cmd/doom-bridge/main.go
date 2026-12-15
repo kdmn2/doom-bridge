@@ -22,6 +22,7 @@ import (
 	"doom-bridge/internal/dwm"
 	"doom-bridge/internal/fsutil"
 	"doom-bridge/internal/gui"
+	"doom-bridge/internal/savesync"
 	"doom-bridge/internal/state"
 	"doom-bridge/internal/syncer"
 	"doom-bridge/internal/ui"
@@ -31,7 +32,7 @@ func main() {
 	cfgPath := flag.String("config", config.DefaultPath(), "path of the config file")
 	noOpen := flag.Bool("no-open", false, "with the web command: do not open the browser")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: doom-bridge [flags] [web|sync]\n\n  (no command)  open the window (use this in Game Mode)\n  web           serve the same screen as a local web page for a desktop browser\n  sync          headless: sync the collections chosen last time\n\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: doom-bridge [flags] [web|sync]\n\n  (no command)  open the window (use this in Game Mode)\n  web           serve the same screen as a local web page for a desktop browser\n  sync          headless: sync the collections chosen last time\n  saves         headless: sync saved games and port config with the server\n  saves pull <device>   copy another device's saves here\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -41,6 +42,9 @@ func main() {
 	}
 	if flag.Arg(0) == "sync" {
 		os.Exit(headless(cfg))
+	}
+	if flag.Arg(0) == "saves" {
+		os.Exit(headlessSaves(cfg, flag.Arg(1), flag.Arg(2)))
 	}
 	if flag.NArg() == 0 {
 		gui.Run(ctl.New(*cfgPath, cfg))
@@ -98,5 +102,42 @@ func headless(cfg *config.Config) int {
 		return 1
 	}
 	fmt.Printf("Done: %d synced, %d skipped\n", res.Synced, res.Skipped)
+	return 0
+}
+
+func headlessSaves(cfg *config.Config, sub, device string) int {
+	if cfg.ServerURL == "" || cfg.SavesToken == "" {
+		fmt.Fprintln(os.Stderr, "set server_url and saves_token in the config first")
+		return 1
+	}
+	if sub != "" && (sub != "pull" || device == "") {
+		fmt.Fprintln(os.Stderr, "usage: doom-bridge saves [pull <device>]")
+		return 2
+	}
+	st, err := state.Load(config.DataDir())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "state:", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	deps := savesync.Deps{Cfg: cfg, API: dwm.NewSaves(cfg.ServerURL, cfg.SavesToken), State: st, Log: func(m string) { fmt.Println(m) }}
+	var res *savesync.Result
+	if sub == "pull" {
+		res, err = savesync.Pull(ctx, deps, device)
+	} else {
+		res, err = savesync.Sync(ctx, deps)
+	}
+	if err == nil {
+		err = st.Save()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 1
+	}
+	for _, w := range res.Warnings {
+		fmt.Println("Warning:", w)
+	}
+	fmt.Printf("Saves: %d uploaded, %d downloaded, %d conflict(s), %d unchanged\n", res.Uploaded, res.Downloaded, res.Conflicts, res.Unchanged)
 	return 0
 }

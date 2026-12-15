@@ -1,0 +1,437 @@
+// Package savesync keeps saved games and source-port config files in step with the server's
+// per-device saves store (the server's docs/SAVES_API.md). Nothing is ever deleted and
+// nothing is overwritten when both sides changed: the server's copy is saved next to the
+// local file as a conflict copy instead.
+package savesync
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"doom-bridge/internal/config"
+	"doom-bridge/internal/dwm"
+	"doom-bridge/internal/fsutil"
+	"doom-bridge/internal/state"
+)
+
+const (
+	maxFileBytes = 8 << 20
+	maxSegments  = 4
+)
+
+// API is the part of the saves client the sync needs; tests replace it.
+type API interface {
+	List(ctx context.Context, device string) ([]dwm.SaveItem, error)
+	Get(ctx context.Context, device, scope, path string) ([]byte, error)
+	Put(ctx context.Context, device, scope, path string, data []byte, modified time.Time, ifVersion int64) (int64, error)
+}
+
+type Deps struct {
+	Cfg   *config.Config
+	API   API
+	State *state.State
+	Log   func(string)
+}
+
+type Result struct {
+	Uploaded, Downloaded, Conflicts, Unchanged int
+	Warnings                                   []string
+}
+
+func (d Deps) logf(format string, a ...any) {
+	if d.Log != nil {
+		d.Log(fmt.Sprintf(format, a...))
+	}
+}
+
+// target is one local folder mapped onto a server scope.
+type target struct {
+	scope  string
+	root   string
+	prefix string // added in front of the file's path inside root
+	config bool   // true: only top-level *.ini and *.cfg files
+}
+
+// targets maps the configured source ports and synced packages onto local folders.
+func targets(cfg *config.Config, st *state.State) []target {
+	var out []target
+	seen := map[string]bool{}
+	add := func(t target) {
+		key := t.scope + "|" + t.root + "|" + t.prefix
+		if t.root == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, t)
+	}
+	var pkgIDs []string
+	for id := range st.Packages {
+		pkgIDs = append(pkgIDs, id)
+	}
+	sort.Strings(pkgIDs)
+	for _, p := range cfg.Ports {
+		key := config.Slug(p.Name)
+		if key == "" {
+			continue
+		}
+		if p.ConfigDir != "" {
+			root := expand(p.ConfigDir)
+			add(target{scope: "engine/" + key, root: root, config: true})
+			if cfg.SharedSaves {
+				add(target{scope: "engine/" + key, root: filepath.Join(root, "savegames"), prefix: "savegames/"})
+			}
+		}
+		if cfg.SharedSaves {
+			continue
+		}
+		for _, id := range pkgIDs {
+			add(target{scope: "package/" + id, root: cfg.SaveDir(id, p.Name), prefix: key + "/"})
+		}
+	}
+	return out
+}
+
+func expand(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		return filepath.Join(fsutil.Home(), strings.TrimPrefix(p, "~"))
+	}
+	return p
+}
+
+type localFile struct {
+	scope, path, abs string
+	sha              string
+	size             int64
+	mod              time.Time
+}
+
+func skipName(name string) bool {
+	return strings.HasPrefix(name, ".") || strings.Contains(name, ".tmp") ||
+		strings.Contains(name, ".conflict-") || strings.Contains(name, ".before-pull-")
+}
+
+func validRemotePath(p string) bool {
+	if p == "" || len(p) > 200 || strings.HasPrefix(p, "/") || strings.Contains(p, `\`) {
+		return false
+	}
+	segs := strings.Split(p, "/")
+	if len(segs) > maxSegments {
+		return false
+	}
+	for _, s := range segs {
+		if s == "" || s == "." || s == ".." {
+			return false
+		}
+	}
+	for _, r := range p {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func hashBytes(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// scan lists the local files of one target.
+func scan(t target) []localFile {
+	var out []localFile
+	filepath.WalkDir(t.root, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, rerr := filepath.Rel(t.root, path)
+		if rerr != nil || rel == "." {
+			return nil
+		}
+		if e.IsDir() {
+			if skipName(e.Name()) || t.config {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !e.Type().IsRegular() || skipName(e.Name()) {
+			return nil
+		}
+		if t.config {
+			ext := strings.ToLower(filepath.Ext(e.Name()))
+			if ext != ".ini" && ext != ".cfg" {
+				return nil
+			}
+		}
+		info, err := e.Info()
+		if err != nil || info.Size() > maxFileBytes {
+			return nil
+		}
+		remote := t.prefix + filepath.ToSlash(rel)
+		if !validRemotePath(remote) {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		out = append(out, localFile{scope: t.scope, path: remote, abs: path, sha: hashBytes(data), size: int64(len(data)), mod: info.ModTime()})
+		return nil
+	})
+	return out
+}
+
+// resolve maps a remote (scope, path) to a local file, or "" if no folder is mapped to it.
+func resolve(ts []target, scope, path string) string {
+	if !validRemotePath(path) {
+		return ""
+	}
+	for _, t := range ts {
+		if t.scope != scope || (t.prefix != "" && !strings.HasPrefix(path, t.prefix)) {
+			continue
+		}
+		rest := strings.TrimPrefix(path, t.prefix)
+		if t.config && strings.Contains(rest, "/") {
+			continue
+		}
+		abs := filepath.Join(t.root, filepath.FromSlash(rest))
+		if r, err := filepath.Rel(t.root, abs); err != nil || strings.HasPrefix(r, "..") {
+			continue
+		}
+		return abs
+	}
+	return ""
+}
+
+func baseKey(scope, path string) string { return scope + "|" + path }
+
+func writeLocal(abs string, data []byte, mod time.Time) error {
+	if err := fsutil.WriteFileAtomic(abs, data, 0o644); err != nil {
+		return err
+	}
+	if !mod.IsZero() {
+		_ = os.Chtimes(abs, mod, mod)
+	}
+	return nil
+}
+
+func conflictName(abs, device string) string {
+	ext := filepath.Ext(abs)
+	return strings.TrimSuffix(abs, ext) + ".conflict-" + device + "-" + time.Now().Format("20060102-150405") + ext
+}
+
+// Sync reconciles this device's files with the server.
+func Sync(ctx context.Context, d Deps) (*Result, error) {
+	res := &Result{}
+	if d.State.Saves == nil {
+		d.State.Saves = map[string]state.SaveBase{}
+	}
+	ts := targets(d.Cfg, d.State)
+	if len(ts) == 0 {
+		d.logf("No save folders to sync yet (sync some maps and add a source port first)")
+		return res, nil
+	}
+	remoteItems, err := d.API.List(ctx, d.Cfg.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	remote := map[string]dwm.SaveItem{}
+	for _, it := range remoteItems {
+		remote[baseKey(it.Scope, it.Path)] = it
+	}
+	local := map[string]localFile{}
+	for _, t := range ts {
+		for _, f := range scan(t) {
+			if _, dup := local[baseKey(f.scope, f.path)]; !dup {
+				local[baseKey(f.scope, f.path)] = f
+			}
+		}
+	}
+	keys := map[string]bool{}
+	for k := range local {
+		keys[k] = true
+	}
+	for k, it := range remote {
+		if resolve(ts, it.Scope, it.Path) != "" {
+			keys[k] = true
+		}
+	}
+	var order []string
+	for k := range keys {
+		order = append(order, k)
+	}
+	sort.Strings(order)
+
+	for _, k := range order {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		l, hasL := local[k]
+		r, hasR := remote[k]
+		b, hasB := d.State.Saves[k]
+		scope, path, _ := strings.Cut(k, "|")
+		warn := func(format string, a ...any) {
+			msg := fmt.Sprintf(format, a...)
+			res.Warnings = append(res.Warnings, msg)
+			d.logf("Warning: %s", msg)
+		}
+		upload := func(ifVersion int64) {
+			data, err := os.ReadFile(l.abs)
+			if err != nil {
+				warn("%s: %v", path, err)
+				return
+			}
+			v, err := d.API.Put(ctx, d.Cfg.DeviceID, scope, path, data, l.mod, ifVersion)
+			switch {
+			case errors.Is(err, dwm.ErrPrecondition):
+				warn("%s changed on the server while syncing; it will be checked next time", path)
+			case err != nil:
+				warn("%s: upload failed: %v", path, err)
+			default:
+				if v == 0 {
+					v = ifVersion + 1
+				}
+				d.State.Saves[k] = state.SaveBase{Version: v, SHA256: hashBytes(data)}
+				res.Uploaded++
+				d.logf("Uploaded %s", path)
+			}
+		}
+		download := func() {
+			data, err := d.API.Get(ctx, d.Cfg.DeviceID, scope, path)
+			if err != nil {
+				warn("%s: download failed: %v", path, err)
+				return
+			}
+			abs := resolve(ts, scope, path)
+			if abs == "" || hashBytes(data) != r.SHA256 {
+				warn("%s: skipped (no local folder or the data did not match)", path)
+				return
+			}
+			mod, _ := time.Parse(time.RFC3339, r.ModifiedAt)
+			if err := writeLocal(abs, data, mod); err != nil {
+				warn("%s: %v", path, err)
+				return
+			}
+			d.State.Saves[k] = state.SaveBase{Version: r.Version, SHA256: r.SHA256}
+			res.Downloaded++
+			d.logf("Downloaded %s", path)
+		}
+
+		switch {
+		case !hasR && hasL:
+			upload(0)
+		case hasR && !hasL:
+			if hasB {
+				res.Unchanged++ // deleted here on purpose; the server keeps its copy
+			} else {
+				download()
+			}
+		case l.sha == r.SHA256:
+			d.State.Saves[k] = state.SaveBase{Version: r.Version, SHA256: r.SHA256}
+			res.Unchanged++
+		case hasB && b.SHA256 == r.SHA256: // only the local side changed
+			upload(r.Version)
+		case hasB && b.SHA256 == l.sha: // only the server side changed
+			download()
+		default: // both changed, or two different files met for the first time
+			if hasB && b.ConflictSHA == r.SHA256 {
+				if b.ConflictFile != "" && fsutil.Exists(b.ConflictFile) {
+					res.Conflicts++ // still waiting for the player to choose
+					continue
+				}
+				upload(r.Version) // the conflict copy was removed: keep the local file
+				continue
+			}
+			data, err := d.API.Get(ctx, d.Cfg.DeviceID, scope, path)
+			if err != nil || hashBytes(data) != r.SHA256 {
+				warn("%s: conflict could not be saved: %v", path, err)
+				continue
+			}
+			cf := conflictName(l.abs, d.Cfg.DeviceID)
+			if err := writeLocal(cf, data, time.Time{}); err != nil {
+				warn("%s: %v", path, err)
+				continue
+			}
+			nb := b
+			nb.ConflictSHA, nb.ConflictFile = r.SHA256, cf
+			d.State.Saves[k] = nb
+			res.Conflicts++
+			warn("%s changed on both sides; the server's copy is saved as %s", path, filepath.Base(cf))
+		}
+	}
+	return res, nil
+}
+
+// Pull copies another device's files onto this one. A local file that differs is kept next
+// to the new one as <name>.before-pull-<time>. Nothing on the server changes; the next Sync
+// uploads the pulled files under this device's name.
+func Pull(ctx context.Context, d Deps, from string) (*Result, error) {
+	res := &Result{}
+	if from == "" || from == d.Cfg.DeviceID {
+		return nil, errors.New("pick a different device to pull from")
+	}
+	if d.State.Saves == nil {
+		d.State.Saves = map[string]state.SaveBase{}
+	}
+	ts := targets(d.Cfg, d.State)
+	items, err := d.API.List(ctx, from)
+	if err != nil {
+		return nil, err
+	}
+	own := map[string]dwm.SaveItem{}
+	if mine, err := d.API.List(ctx, d.Cfg.DeviceID); err == nil {
+		for _, it := range mine {
+			own[baseKey(it.Scope, it.Path)] = it
+		}
+	}
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		abs := resolve(ts, it.Scope, it.Path)
+		if abs == "" {
+			res.Unchanged++ // a package or port this device does not have
+			continue
+		}
+		if cur, err := os.ReadFile(abs); err == nil {
+			if hashBytes(cur) == it.SHA256 {
+				res.Unchanged++
+				continue
+			}
+			ext := filepath.Ext(abs)
+			keep := strings.TrimSuffix(abs, ext) + ".before-pull-" + time.Now().Format("20060102-150405") + ext
+			if err := os.Rename(abs, keep); err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s: %v", it.Path, err))
+				continue
+			}
+		}
+		data, err := d.API.Get(ctx, from, it.Scope, it.Path)
+		if err != nil || hashBytes(data) != it.SHA256 {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s: download failed", it.Path))
+			continue
+		}
+		mod, _ := time.Parse(time.RFC3339, it.ModifiedAt)
+		if err := writeLocal(abs, data, mod); err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s: %v", it.Path, err))
+			continue
+		}
+		// Treat this device's own server copy as the agreed base, so the next Sync sees a
+		// plain local change and uploads the pulled file instead of reporting a conflict.
+		if o, ok := own[baseKey(it.Scope, it.Path)]; ok {
+			d.State.Saves[baseKey(it.Scope, it.Path)] = state.SaveBase{Version: o.Version, SHA256: o.SHA256}
+		} else {
+			delete(d.State.Saves, baseKey(it.Scope, it.Path))
+		}
+		res.Downloaded++
+		d.logf("Pulled %s from %s", it.Path, from)
+	}
+	return res, nil
+}
