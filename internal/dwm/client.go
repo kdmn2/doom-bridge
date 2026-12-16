@@ -225,6 +225,46 @@ func (c *Client) Collections(ctx context.Context) ([]Collection, error) {
 	return nil, fmt.Errorf("catalog kept changing while listing collections; try again")
 }
 
+// ReleasedPackageIDs returns the IDs of packages that have at least one published release, i.e.
+// the ones that can actually be downloaded.
+func (c *Client) ReleasedPackageIDs(ctx context.Context) (map[string]bool, error) {
+	for attempt := 0; attempt < 3; attempt++ {
+		out := map[string]bool{}
+		cursor := ""
+		stale := false
+		for {
+			q := url.Values{"limit": {"200"}}
+			if cursor != "" {
+				q.Set("cursor", cursor)
+			}
+			var page struct {
+				Items      []Package `json:"items"`
+				NextCursor *string   `json:"nextCursor"`
+			}
+			if err := c.get(ctx, "/packages", q, &page); err != nil {
+				if ae, ok := err.(*APIError); ok && ae.Code == "cursor_stale" {
+					stale = true
+					break
+				}
+				return nil, err
+			}
+			for _, p := range page.Items {
+				if p.LatestReleaseID != nil && *p.LatestReleaseID != "" {
+					out[p.PackageID] = true
+				}
+			}
+			if page.NextCursor == nil || *page.NextCursor == "" {
+				return out, nil
+			}
+			cursor = *page.NextCursor
+		}
+		if !stale {
+			break
+		}
+	}
+	return nil, fmt.Errorf("catalog kept changing while listing packages; try again")
+}
+
 func (c *Client) Package(ctx context.Context, id string) (*Package, error) {
 	var p Package
 	if err := c.get(ctx, "/packages/"+url.PathEscape(id), nil, &p); err != nil {

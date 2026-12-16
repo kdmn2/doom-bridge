@@ -82,7 +82,24 @@ func (c *Controller) Collections(ctx context.Context) ([]dwm.Collection, error) 
 	if cfg.ServerURL == "" || cfg.Token == "" {
 		return nil, errors.New("set the server URL and token in Settings first")
 	}
-	return dwm.New(cfg.ServerURL, cfg.Token).Collections(ctx)
+	cl := dwm.New(cfg.ServerURL, cfg.Token)
+	cols, err := cl.Collections(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Count only maps that have a published release, since the others cannot be downloaded.
+	if released, err := cl.ReleasedPackageIDs(ctx); err == nil {
+		for i := range cols {
+			kept := cols[i].PackageIDs[:0:0]
+			for _, id := range cols[i].PackageIDs {
+				if released[id] {
+					kept = append(kept, id)
+				}
+			}
+			cols[i].PackageIDs = kept
+		}
+	}
+	return cols, nil
 }
 
 // Selected returns the collection IDs chosen at the last sync.
