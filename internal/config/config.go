@@ -166,6 +166,12 @@ func (c *Config) ApplyDefaults() {
 			}
 		}
 	}
+	// A state folder that is set (or found) says where couch-doom lives: its program sits beside it.
+	if c.CouchDoomStateDir != "" && (c.CouchDoomPath == "" || !fsutil.Exists(c.CouchDoomPath)) {
+		if exe := couchdoom.LocateNear(c.CouchDoomStateDir); exe != "" {
+			c.CouchDoomPath = exe
+		}
+	}
 	if c.CouchDoomStateDir == "" || c.CouchDoomPath == "" || !fsutil.Exists(c.CouchDoomPath) {
 		exe, state := couchdoom.Locate(home, filepath.SplitList(os.Getenv("PATH")))
 		if c.CouchDoomPath == "" || !fsutil.Exists(c.CouchDoomPath) {

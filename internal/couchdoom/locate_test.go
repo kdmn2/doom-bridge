@@ -35,3 +35,17 @@ func TestLocate(t *testing.T) {
 		t.Fatalf("non-executable accepted: %q", exe)
 	}
 }
+
+func TestLocateNearFindsProgramBesideStateFolder(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	_ = os.MkdirAll(state, 0o755)
+	if LocateNear(state) != "" {
+		t.Fatal("found a program that is not there")
+	}
+	exe := filepath.Join(dir, "couch-doom.AppImage")
+	_ = os.WriteFile(exe, []byte("x"), 0o755)
+	if got := LocateNear(state); got != exe {
+		t.Fatalf("LocateNear = %q, want %q", got, exe)
+	}
+}

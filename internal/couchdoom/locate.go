@@ -44,3 +44,30 @@ func Locate(home string, pathDirs []string) (exe, state string) {
 	}
 	return "", ""
 }
+
+var nearName = regexp.MustCompile(`(?i)^(couchdoom|couch-doom)([._-].*)?$`)
+
+// LocateNear finds the couch-doom program that belongs to a configured state folder. A downloaded
+// build keeps "state" beside its executable, so the program is looked for in the state folder's
+// parent. It returns ""
+// when nothing executable is there.
+func LocateNear(stateDir string) string {
+	if stateDir == "" {
+		return ""
+	}
+	dir := filepath.Dir(filepath.Clean(stateDir))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if e.IsDir() || !nearName.MatchString(e.Name()) {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return p
+		}
+	}
+	return ""
+}
