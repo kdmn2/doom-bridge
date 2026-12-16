@@ -22,6 +22,7 @@ type Config struct {
 	SavesDir          string `json:"saves_dir"`           // where saves go; may use ~, <package> and <port>; empty = <library>/saves/<package>/<port>
 	SavesToken        string `json:"saves_token"`         // bearer token of the server's saves API; empty = save sync off
 	DeviceID          string `json:"device_id"`           // name of this device on the server (a-z, 0-9, -); empty = host name
+	AutoSyncSaves     bool   `json:"auto_sync_saves"`     // sync saves each time the bridge opens
 	SharedSaves       bool   `json:"shared_saves"`        // true: all maps share the engine's save folder
 	IWADDir           string `json:"iwad_dir"`            // folder with the IWADs
 	Ports             []Port `json:"ports"`               // source ports (standalone mode and launcher settings)

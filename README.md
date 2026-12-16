@@ -113,3 +113,9 @@ editing, `internal/couchdoom` descriptions.json, `internal/syncer` the orchestra
 - Against a live server and couch-doom on a Deck. The preset format is tested against a real
   DoomRunnerPlus 2.0.5 `options.json` from a Deck (`internal/runner/testdata`).
 - couch-doom's `state/` location for a packaged Linux build (set it in Settings).
+
+### Safer, automatic saves sync
+
+- Saves are not synced while a configured source port is running (GUI and `doom-bridge saves`); close the game first.
+- Settings has "Sync saves automatically when Doom Bridge opens". Because opening couch-doom replaces the bridge, opening the bridge again after playing is when your latest saves go up.
+- The main screen lists the devices on the server with their file counts and last upload time, to help choosing a device to pull from.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"doom-bridge/internal/config"
@@ -15,6 +16,7 @@ import (
 	"doom-bridge/internal/dwm"
 	"doom-bridge/internal/fsutil"
 	"doom-bridge/internal/portlaunch"
+	"doom-bridge/internal/runner"
 	"doom-bridge/internal/savesync"
 	"doom-bridge/internal/standalone"
 	"doom-bridge/internal/state"
@@ -187,6 +189,24 @@ func (c *Controller) CheckSaves(ctx context.Context) (p savesync.Pending, ok boo
 	return p, true, err
 }
 
+// RunningPort returns the name of a configured source port that is running right now, or "".
+// Saves are not synced while one is, because its files may be half written.
+func RunningPort(cfg config.Config) string {
+	for _, p := range cfg.Ports {
+		name := strings.ToLower(filepath.Base(p.Path))
+		if name == "." || name == "" {
+			continue
+		}
+		if len(name) > 15 { // the kernel truncates process names to 15 characters
+			name = name[:15]
+		}
+		if runner.ProcessRunning(name) {
+			return p.Name
+		}
+	}
+	return ""
+}
+
 // StartSaves syncs saves and config files with the server in the background. With pullFrom set
 // it copies that other device's files here instead. It shares the job log with Start.
 func (c *Controller) StartSaves(pullFrom string) error {
@@ -199,6 +219,10 @@ func (c *Controller) StartSaves(pullFrom string) error {
 	if cfg.ServerURL == "" || cfg.SavesToken == "" {
 		c.mu.Unlock()
 		return errors.New("set the server URL and the saves token in Settings first")
+	}
+	if p := RunningPort(cfg); p != "" {
+		c.mu.Unlock()
+		return fmt.Errorf("%s is running; close it before syncing saves", p)
 	}
 	st, err := state.Load(config.DataDir())
 	if err != nil {

@@ -93,6 +93,8 @@ type ui struct {
 	findBtn        widget.Clickable
 	openBtn        widget.Clickable
 	sepSaves       widget.Bool
+	autoSaves      widget.Bool
+	devHint        string
 	launchBtn      widget.Clickable
 	msg            string
 
@@ -165,7 +167,15 @@ func Run(c *ctl.Controller) {
 		u.w.Option(app.Title("Doom Bridge"), app.Size(unit.Dp(1100), unit.Dp(700)))
 		c.OnChange = func() { u.w.Invalidate() }
 		u.checkUpdate()
-		u.checkSaves()
+		if cfg0 := c.Config(); cfg0.AutoSyncSaves && cfg0.ServerURL != "" && cfg0.SavesToken != "" {
+			if err := c.StartSaves(""); err != nil {
+				msg := "Saves were not synced automatically: " + err.Error()
+				pending <- func() { u.msg = msg }
+			}
+			pending <- func() { u.savesRecheck = true }
+		} else {
+			u.checkSaves()
+		}
 		cfg := c.Config()
 		if cfg.ServerURL == "" || cfg.Token == "" {
 			u.screen = screenSettings
@@ -200,7 +210,22 @@ func (u *ui) checkSaves() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		p, ok, err := u.c.CheckSaves(ctx)
+		hint := ""
+		if ok {
+			if devs, derr := u.c.SaveDevices(ctx); derr == nil && len(devs) > 0 {
+				var parts []string
+				for _, d := range devs {
+					s := fmt.Sprintf("%s (%d files", d.DeviceID, d.FileCount)
+					if len(d.LastUploadAt) >= 16 {
+						s += ", last upload " + strings.Replace(d.LastUploadAt[:16], "T", " ", 1)
+					}
+					parts = append(parts, s+")")
+				}
+				hint = "Devices on the server: " + strings.Join(parts, "; ")
+			}
+		}
 		pending <- func() {
+			u.devHint = hint
 			if !ok || err != nil || p.None() {
 				u.savesPend = nil
 			} else {
@@ -292,6 +317,7 @@ func (u *ui) loadSettings() {
 	cfg := u.c.Config()
 	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir, cfg.CouchDoomPath, cfg.IWADDir, cfg.SavesDir, cfg.DeviceID}
 	u.sepSaves.Value = !cfg.SharedSaves
+	u.autoSaves.Value = cfg.AutoSyncSaves
 	for _, f := range u.fields {
 		f.editor.SetText(f.get(cc))
 	}
@@ -317,6 +343,7 @@ func (u *ui) saveSettings() error {
 			c.SavesToken = stok
 		}
 		c.SharedSaves = !u.sepSaves.Value
+		c.AutoSyncSaves = u.autoSaves.Value
 		if tok != "" {
 			c.Token = tok
 		}
@@ -708,6 +735,12 @@ func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if u.devHint == "" || u.c.Config().SavesToken == "" {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Top: u.dp(6)}.Layout(gtx, u.label(u.devHint, muted, 13))
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !job.Running && !job.Finished || job.Total == 0 {
 				return layout.Dimensions{}
 			}
@@ -828,6 +861,12 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 		)
 	}
 	rows = append(rows[:at], append([]layout.Widget{scan}, rows[at:]...)...)
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		cb := material.CheckBox(u.th, &u.autoSaves, "Sync saves automatically when Doom Bridge opens (needs the saves token)")
+		cb.TextSize = unit.Sp(16 * u.scale)
+		cb.Size = u.dp(28)
+		return cb.Layout(gtx)
+	})
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		cb := material.CheckBox(u.th, &u.sepSaves, "Keep each map's saved games in its own folder (applies at the next sync)")
 		cb.TextSize = unit.Sp(16 * u.scale)

@@ -114,6 +114,10 @@ func headlessSaves(cfg *config.Config, sub, device string) int {
 		fmt.Fprintln(os.Stderr, "usage: doom-bridge saves [pull <device>]")
 		return 2
 	}
+	if p := ctl.RunningPort(*cfg); p != "" {
+		fmt.Fprintf(os.Stderr, "%s is running; close it before syncing saves\n", p)
+		return 1
+	}
 	st, err := state.Load(config.DataDir())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "state:", err)

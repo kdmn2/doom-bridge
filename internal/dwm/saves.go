@@ -40,8 +40,9 @@ type SaveItem struct {
 
 // SaveDevice is a device that has files on the server.
 type SaveDevice struct {
-	DeviceID  string `json:"deviceId"`
-	FileCount int    `json:"fileCount"`
+	DeviceID     string `json:"deviceId"`
+	FileCount    int    `json:"fileCount"`
+	LastUploadAt string `json:"lastUploadAt"`
 }
 
 // ErrPrecondition means the server's copy changed since the version the caller sent.
