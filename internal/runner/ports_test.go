@@ -3,6 +3,7 @@ package runner
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -107,4 +108,28 @@ func TestWithSaveDirArgReplacesEarlierSwitch(t *testing.T) {
 	if got := withSaveDirArg("", "/s"); got != `-savedir "/s"` {
 		t.Fatalf("got %q", got)
 	}
+}
+
+func TestHelionGetsSavedirSwitchAndNoSaveDirKey(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "o.json")
+	os.WriteFile(p, []byte(`{"presets":[{"separator":true,"name":"--- Deck ---"},
+	  {"name":"A","bridge_package":"pk1","alternative_paths":{"save_dir":"/x","screenshot_dir":"/y"}}]}`), 0o644)
+	doc, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.PortSaveDirs("Helion", func(pkg, port string) string { return filepath.Join(dir, pkg, port) }, "", []string{"--- Deck ---"})
+	doc.OwnedPresets([]string{"--- Deck ---"}, func(pr map[string]any) {
+		ap := pr["alternative_paths"].(map[string]any)
+		if _, ok := ap["save_dir"]; ok {
+			t.Error("save_dir must not be set for Helion")
+		}
+		if _, ok := ap["screenshot_dir"]; ok {
+			t.Error("screenshot_dir must not be set for Helion")
+		}
+		if got := pr["additional_args"].(string); !strings.Contains(got, `-savedir "`+filepath.Join(dir, "pk1", "Helion")+`"`) {
+			t.Errorf("args %q", got)
+		}
+	})
 }

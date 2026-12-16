@@ -57,4 +57,16 @@ func Apply(doc *runner.Doc, cfg config.Config, port *config.Port, owned []string
 		set("compatibility_options", "compat_mode", n)
 	}
 	doc.AddPresetArgs(owned, port.Args, config.ParseEnv(port.Env))
+	if runner.IsHelion(port.Name) {
+		// Switches Helion lacks would be read as extra files (see runner.IsHelion), so none of them
+		// may reach its command line, whatever DoomRunner has stored.
+		set("video_options", "resolution_x", 0)
+		set("video_options", "resolution_y", 0)
+		set("video_options", "monitor_idx", 0)
+		set("video_options", "show_fps", false)
+		set("gameplay_options", "monsters_respawn", false)
+		set("audio_options", "no_sound", false)
+		set("audio_options", "no_sfx", false)
+		set("compatibility_options", "compat_mode", -1)
+	}
 }

@@ -483,12 +483,16 @@ func (d *Doc) PortSaveDirs(port string, dirFor func(pkg, port string) string, le
 			return
 		}
 		if dir := dirFor(pkg, port); os.MkdirAll(dir, 0o755) == nil {
-			ap["save_dir"] = dir
-			if strings.Contains(strings.ToLower(port), "helion") {
-				// DoomRunner's PrBoom family emits "-save", which Helion ignores (it keeps every
-				// save in its user folder); Helion's own switch is "-savedir".
+			if IsHelion(port) {
+				// Helion's command line parser hands every switch it does not know to the switch
+				// before it, so DoomRunner's PrBoom-style "-save <dir>" (written straight after
+				// "-file") would be loaded as two more WAD files. Its own switch is "-savedir".
+				delete(ap, "save_dir")
+				delete(ap, "screenshot_dir")
 				p["additional_args"] = withSaveDirArg(str(p, "additional_args"), dir)
+				return
 			}
+			ap["save_dir"] = dir
 		}
 	})
 }
@@ -682,3 +686,8 @@ func withSaveDirArg(args, dir string) string {
 	args = strings.TrimSpace(saveDirArg.ReplaceAllString(args, ""))
 	return strings.TrimSpace(args + ` -savedir "` + dir + `"`)
 }
+
+// IsHelion reports whether a port name is Helion, whose command line differs from every DoomRunner
+// family: it knows -iwad -file -deh -config -savedir -warp -skill +map -nomonsters -fast -nomusic
+// -pistolstart -loadgame +complevel and little else, and treats unknown switches as values.
+func IsHelion(port string) bool { return strings.Contains(strings.ToLower(port), "helion") }
