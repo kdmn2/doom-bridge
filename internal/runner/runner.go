@@ -484,6 +484,11 @@ func (d *Doc) PortSaveDirs(port string, dirFor func(pkg, port string) string, le
 		}
 		if dir := dirFor(pkg, port); os.MkdirAll(dir, 0o755) == nil {
 			ap["save_dir"] = dir
+			if strings.Contains(strings.ToLower(port), "helion") {
+				// DoomRunner's PrBoom family emits "-save", which Helion ignores (it keeps every
+				// save in its user folder); Helion's own switch is "-savedir".
+				p["additional_args"] = withSaveDirArg(str(p, "additional_args"), dir)
+			}
 		}
 	})
 }
@@ -668,4 +673,12 @@ func (d *Doc) AddPresetArgs(owned []string, args string, env map[string]string) 
 			}
 		}
 	})
+}
+
+var saveDirArg = regexp.MustCompile(`(?i)-savedir\s+("[^"]*"|\S+)`)
+
+// withSaveDirArg returns args with a single "-savedir <dir>" switch (any earlier one replaced).
+func withSaveDirArg(args, dir string) string {
+	args = strings.TrimSpace(saveDirArg.ReplaceAllString(args, ""))
+	return strings.TrimSpace(args + ` -savedir "` + dir + `"`)
 }

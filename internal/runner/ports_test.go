@@ -98,3 +98,13 @@ func TestPortSaveDirs(t *testing.T) {
 		t.Fatal("foreign save dir changed")
 	}
 }
+
+func TestWithSaveDirArgReplacesEarlierSwitch(t *testing.T) {
+	got := withSaveDirArg(`-fast -savedir "/old dir" -x`, "/new dir")
+	if got != `-fast  -x -savedir "/new dir"` && got != `-fast -x -savedir "/new dir"` {
+		t.Fatalf("got %q", got)
+	}
+	if got := withSaveDirArg("", "/s"); got != `-savedir "/s"` {
+		t.Fatalf("got %q", got)
+	}
+}
