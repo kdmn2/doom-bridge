@@ -3,6 +3,7 @@ package gui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image/color"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"gioui.org/widget/material"
 
 	"doom-bridge/internal/config"
+	"doom-bridge/internal/couchdoom"
 	"doom-bridge/internal/ctl"
 	"doom-bridge/internal/dwm"
 	"doom-bridge/internal/runner"
@@ -884,8 +886,31 @@ func openProgram(path string) error {
 	if path == "" {
 		return fmt.Errorf("no couch-doom program is set")
 	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if info.IsDir() {
+		// A folder was entered instead of the program: use the program inside it.
+		exe := couchdoom.LocateNear(filepath.Join(path, "state"))
+		if exe == "" {
+			return fmt.Errorf("%s is a folder; set the couch-doom program file itself", path)
+		}
+		path = exe
+	} else if info.Mode().Perm()&0o111 == 0 {
+		// Downloads often lose the executable bit.
+		if err := os.Chmod(path, info.Mode().Perm()|0o111); err != nil {
+			return fmt.Errorf("%s is not executable and could not be made executable (%v); run: chmod +x %q", path, err, path)
+		}
+	}
 	if err := os.Chdir(filepath.Dir(path)); err != nil {
 		return err
 	}
-	return syscall.Exec(path, []string{path}, os.Environ())
+	if err := syscall.Exec(path, []string{path}, os.Environ()); err != nil {
+		if errors.Is(err, syscall.EACCES) {
+			return fmt.Errorf("%s: permission denied. If the file is executable, its folder may be mounted noexec, or it is not a program; check the path in Settings", path)
+		}
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
 }
