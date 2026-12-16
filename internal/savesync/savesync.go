@@ -435,3 +435,74 @@ func Pull(ctx context.Context, d Deps, from string) (*Result, error) {
 	}
 	return res, nil
 }
+
+// Pending counts what a Sync would do right now.
+type Pending struct {
+	ToUpload, ToDownload, Conflicts int
+}
+
+// None reports whether the two sides already agree.
+func (p Pending) None() bool { return p.ToUpload == 0 && p.ToDownload == 0 && p.Conflicts == 0 }
+
+// Check compares this device's files with the server without changing anything on either side
+// or in the saved state.
+func Check(ctx context.Context, d Deps) (Pending, error) {
+	var p Pending
+	ts := targets(d.Cfg, d.State)
+	if len(ts) == 0 {
+		return p, nil
+	}
+	remoteItems, err := d.API.List(ctx, d.Cfg.DeviceID)
+	if err != nil {
+		return p, err
+	}
+	remote := map[string]dwm.SaveItem{}
+	for _, it := range remoteItems {
+		remote[baseKey(it.Scope, it.Path)] = it
+	}
+	local := map[string]localFile{}
+	for _, t := range ts {
+		for _, f := range scan(t) {
+			if _, dup := local[baseKey(f.scope, f.path)]; !dup {
+				local[baseKey(f.scope, f.path)] = f
+			}
+		}
+	}
+	keys := map[string]bool{}
+	for k := range local {
+		keys[k] = true
+	}
+	for k, it := range remote {
+		if resolve(ts, it.Scope, it.Path) != "" {
+			keys[k] = true
+		}
+	}
+	for k := range keys {
+		if err := ctx.Err(); err != nil {
+			return p, err
+		}
+		l, hasL := local[k]
+		r, hasR := remote[k]
+		b, hasB := d.State.Saves[k]
+		switch {
+		case !hasR && hasL:
+			p.ToUpload++
+		case hasR && !hasL:
+			if !hasB {
+				p.ToDownload++
+			}
+		case l.sha == r.SHA256:
+		case hasB && b.SHA256 == r.SHA256:
+			p.ToUpload++
+		case hasB && b.SHA256 == l.sha:
+			p.ToDownload++
+		default:
+			if hasB && b.ConflictSHA == r.SHA256 && (b.ConflictFile == "" || !fsutil.Exists(b.ConflictFile)) {
+				p.ToUpload++ // the conflict copy was removed: the local file will win
+			} else {
+				p.Conflicts++
+			}
+		}
+	}
+	return p, nil
+}

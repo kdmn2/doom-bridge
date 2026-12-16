@@ -170,6 +170,23 @@ func (c *Controller) SaveDevices(ctx context.Context) ([]dwm.SaveDevice, error) 
 	return dwm.NewSaves(cfg.ServerURL, cfg.SavesToken).Devices(ctx)
 }
 
+// CheckSaves reports, without changing anything, what a saves sync would do. It returns ok=false
+// when saves sync is not set up.
+func (c *Controller) CheckSaves(ctx context.Context) (p savesync.Pending, ok bool, err error) {
+	c.mu.Lock()
+	cfg := c.cfg
+	c.mu.Unlock()
+	if cfg.ServerURL == "" || cfg.SavesToken == "" {
+		return p, false, nil
+	}
+	st, err := state.Load(config.DataDir())
+	if err != nil {
+		return p, true, err
+	}
+	p, err = savesync.Check(ctx, savesync.Deps{Cfg: &cfg, API: dwm.NewSaves(cfg.ServerURL, cfg.SavesToken), State: st})
+	return p, true, err
+}
+
 // StartSaves syncs saves and config files with the server in the background. With pullFrom set
 // it copies that other device's files here instead. It shares the job log with Start.
 func (c *Controller) StartSaves(pullFrom string) error {

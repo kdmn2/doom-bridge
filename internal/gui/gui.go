@@ -27,6 +27,7 @@ import (
 	"doom-bridge/internal/ctl"
 	"doom-bridge/internal/dwm"
 	"doom-bridge/internal/runner"
+	"doom-bridge/internal/savesync"
 	"doom-bridge/internal/standalone"
 	"doom-bridge/internal/update"
 )
@@ -77,20 +78,23 @@ type ui struct {
 	laterBtn widget.Clickable
 
 	// actions
-	syncBtn   widget.Clickable
-	savesBtn  widget.Clickable
-	pullBtn   widget.Clickable
-	pullFrom  widget.Editor
-	savesTok  widget.Editor
-	savesSet  bool
-	cancelBtn widget.Clickable
-	settings  widget.Clickable
-	exitBtn   widget.Clickable
-	findBtn   widget.Clickable
-	openBtn   widget.Clickable
-	sepSaves  widget.Bool
-	launchBtn widget.Clickable
-	msg       string
+	syncBtn        widget.Clickable
+	savesBtn       widget.Clickable
+	savesBannerBtn widget.Clickable
+	savesPend      *savesync.Pending
+	savesRecheck   bool
+	pullBtn        widget.Clickable
+	pullFrom       widget.Editor
+	savesTok       widget.Editor
+	savesSet       bool
+	cancelBtn      widget.Clickable
+	settings       widget.Clickable
+	exitBtn        widget.Clickable
+	findBtn        widget.Clickable
+	openBtn        widget.Clickable
+	sepSaves       widget.Bool
+	launchBtn      widget.Clickable
+	msg            string
 
 	// settings
 	fields    []*field
@@ -161,6 +165,7 @@ func Run(c *ctl.Controller) {
 		u.w.Option(app.Title("Doom Bridge"), app.Size(unit.Dp(1100), unit.Dp(700)))
 		c.OnChange = func() { u.w.Invalidate() }
 		u.checkUpdate()
+		u.checkSaves()
 		cfg := c.Config()
 		if cfg.ServerURL == "" || cfg.Token == "" {
 			u.screen = screenSettings
@@ -187,6 +192,49 @@ func (u *ui) checkUpdate() {
 		pending <- func() { u.upd = rel }
 		u.w.Invalidate()
 	}()
+}
+
+// checkSaves compares the saves with the server in the background and shows a banner when they differ.
+func (u *ui) checkSaves() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		p, ok, err := u.c.CheckSaves(ctx)
+		pending <- func() {
+			if !ok || err != nil || p.None() {
+				u.savesPend = nil
+			} else {
+				u.savesPend = &p
+			}
+		}
+		u.w.Invalidate()
+	}()
+}
+
+func (u *ui) savesBanner(gtx layout.Context, running bool) layout.Dimensions {
+	p := u.savesPend
+	if p == nil {
+		return layout.Dimensions{}
+	}
+	var parts []string
+	if p.ToUpload > 0 {
+		parts = append(parts, fmt.Sprintf("%d to upload to the server", p.ToUpload))
+	}
+	if p.ToDownload > 0 {
+		parts = append(parts, fmt.Sprintf("%d to download from the server", p.ToDownload))
+	}
+	if p.Conflicts > 0 {
+		parts = append(parts, fmt.Sprintf("%d changed on both sides", p.Conflicts))
+	}
+	msg := "Unsynced saves: " + strings.Join(parts, ", ") + "."
+	return layout.Inset{Bottom: u.dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, u.label(msg, green, 16)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.button(gtx, &u.savesBannerBtn, "Sync saves", true, !running)
+			}),
+		)
+	})
 }
 
 // installUpdate downloads and installs the offered release, then restarts into it.
@@ -502,7 +550,15 @@ func (u *ui) handle(gtx layout.Context) {
 			u.msg = ""
 		}
 	}
+	for u.savesBannerBtn.Clicked(gtx) {
+		u.savesBtn.Click()
+	}
+	if u.savesRecheck && !u.c.Job().Running {
+		u.savesRecheck = false
+		u.checkSaves()
+	}
 	for u.savesBtn.Clicked(gtx) {
+		u.savesPend, u.savesRecheck = nil, true
 		if err := u.c.StartSaves(""); err != nil {
 			u.msg = err.Error()
 		} else {
@@ -517,6 +573,7 @@ func (u *ui) handle(gtx layout.Context) {
 			u.msg = err.Error()
 		} else {
 			u.msg = ""
+			u.savesPend, u.savesRecheck = nil, true
 		}
 	}
 	for u.cancelBtn.Clicked(gtx) {
@@ -586,6 +643,7 @@ func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
 		}),
 		layout.Rigid(gap),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.updateBanner(gtx, job.Running) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.savesBanner(gtx, job.Running) }),
 		layout.Rigid(u.label("Pick the collections to keep on this device, then press Download / Sync.", muted, 15)),
 		layout.Rigid(gap),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.collectionList(gtx, job.Running) }),

@@ -227,3 +227,35 @@ func TestResolveRejectsEscapes(t *testing.T) {
 		t.Fatal("config scope must be top-level only")
 	}
 }
+
+func TestCheckReportsDirectionWithoutChangingAnything(t *testing.T) {
+	srv := newFake()
+	d, root := setup(t, "steamdeck")
+	d.API = srv
+	save := filepath.Join(root, "saves", "pkg_1", "UZDoom", "save01.zds")
+	write(t, save, "v1")
+	ctx := context.Background()
+
+	p, err := Check(ctx, d)
+	if err != nil || p.ToUpload != 1 || p.ToDownload != 0 || p.Conflicts != 0 || len(srv.files) != 0 || len(d.State.Saves) != 0 {
+		t.Fatalf("new local file: %+v %v", p, err)
+	}
+	if _, err := Sync(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ = Check(ctx, d); !p.None() {
+		t.Fatalf("in sync but %+v", p)
+	}
+	srv.files["steamdeck|package/pkg_1|uzdoom/save01.zds"].data = []byte("server")
+	srv.files["steamdeck|package/pkg_1|uzdoom/save01.zds"].version++
+	if p, _ = Check(ctx, d); p.ToDownload != 1 || p.ToUpload != 0 {
+		t.Fatalf("server change: %+v", p)
+	}
+	write(t, save, "local")
+	if p, _ = Check(ctx, d); p.Conflicts != 1 {
+		t.Fatalf("both changed: %+v", p)
+	}
+	if read(t, save) != "local" {
+		t.Fatal("Check changed a local file")
+	}
+}
