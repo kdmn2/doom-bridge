@@ -20,6 +20,7 @@ scripts/build-linux.sh ./cmd/doom-bridge   # needs Docker; builds dist/doom-brid
 ./doom-bridge          # opens the window (add it to Steam as a non-Steam game for Game Mode)
 ./doom-bridge web      # same screen as a local web page for a desktop browser
 ./doom-bridge sync     # headless: re-sync the collections chosen last time
+./doom-bridge play     # headless: sync saves, run couch-doom, sync saves again
 ```
 
 First run: open **Settings** in the window and enter the server URL and the read-only API
@@ -41,8 +42,8 @@ Publish a version with `scripts/release.sh v1.2.3` (needs `gh` and Docker; the r
 ## couch-doom and saves
 
 - doom-bridge looks for the couch-doom program (in `~/Apps`, `~/Games`, `~/Documents`,
-  `~/.local/bin`, PATH) and, if found, shows **Open couch-doom**, which hands the window over to
-  it. A downloaded couch-doom build reads `descriptions.json` from a `state/` folder beside its
+  `~/.local/bin`, PATH) and, if found, shows **Open couch-doom**, which runs it and returns afterwards; it hands the window over to
+  afterwards. A downloaded couch-doom build reads `descriptions.json` from a `state/` folder beside its
   program, so that folder is used automatically; a sync warns if the configured folder differs.
 - Each package gets its own save folder per source port, `<library>/saves/<package id>/<port>` by default. The **Saves folder** setting moves it, e.g. `~/Documents/games/doom/saves/<package>/<port>`: `~` is your home folder, `<package>` the package id and `<port>` the source port; a folder without placeholders gets `<package>/<port>` appended (set per
   preset as DoomRunner's save folder), so maps no longer overwrite each other's saves and ports, whose
@@ -112,6 +113,31 @@ if you tick "also delete downloaded files".
 editing, `internal/couchdoom` descriptions.json, `internal/syncer` the orchestration,
 `internal/ui` the local page. Tests use a fake server: `go test ./...`.
 
+## Playing with automatic saves sync
+
+In the window, **Open couch-doom** runs couch-doom and returns to Doom Bridge when you close it;
+the new window checks the saves again (and syncs them, if "Sync saves automatically" is ticked).
+
+Without the window, `doom-bridge play` syncs the saves, runs couch-doom, and syncs again after it
+closes. A failed sync never blocks the game. To start it from Steam, add `doom-bridge` as a
+non-Steam game with the launch option `play`, or use a script:
+
+```sh
+#!/bin/sh
+# doom-play.sh: change the path to where doom-bridge lives
+exec "$HOME/Applications/doom-bridge-x86_64.AppImage" play
+```
+
+Closing the game through Steam's "Exit game" stops the whole script, so the second sync does not
+run then; quit from couch-doom's menu instead.
+
+## Interface size
+
+The window's text and controls follow its size: 1280x800 (the Deck) is the reference, larger
+screens get proportionally larger controls. Adjust with "Interface size in %" in Settings, or set
+`DOOM_BRIDGE_SCALE` to a fixed factor. In Game Mode on an external screen, also set the game's
+resolution in Steam to "Native", otherwise Steam upscales a 1280x800 picture.
+
 ## Not yet verified
 
 - Against a live server and couch-doom on a Deck. The preset format is tested against a real
@@ -121,5 +147,5 @@ editing, `internal/couchdoom` descriptions.json, `internal/syncer` the orchestra
 ### Safer, automatic saves sync
 
 - Saves are not synced while a configured source port is running (GUI and `doom-bridge saves`); close the game first.
-- Settings has "Sync saves automatically when Doom Bridge opens". Because opening couch-doom replaces the bridge, opening the bridge again after playing is when your latest saves go up.
+- Settings has "Sync saves automatically when Doom Bridge opens". Closing couch-doom brings the bridge back, which is when your latest saves go up.
 - The main screen lists the devices on the server with their file counts and last upload time, to help choosing a device to pull from.

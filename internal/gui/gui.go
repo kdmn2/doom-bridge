@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
-	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -52,14 +51,17 @@ type field struct {
 	get    func(c ctlCfg) string
 }
 
-type ctlCfg struct{ ServerURL, Engine, DefaultIWAD, LibraryDir, OptionsPath, CouchDoomStateDir, CouchDoomPath, IWADDir, SavesDir, DeviceID string }
+type ctlCfg struct{ ServerURL, Engine, DefaultIWAD, LibraryDir, OptionsPath, CouchDoomStateDir, CouchDoomPath, IWADDir, SavesDir, DeviceID, UIPercent string }
 
 type ui struct {
-	c      *ctl.Controller
-	w      *app.Window
-	th     *material.Theme
-	scale  float32
-	screen screen
+	c     *ctl.Controller
+	w     *app.Window
+	th    *material.Theme
+	scale float32
+
+	fixedScale bool // DOOM_BRIDGE_SCALE is set: do not follow the window size
+	uiPercent  int  // the player's adjustment of the automatic scale
+	screen     screen
 
 	// collections
 	cols      []dwm.Collection
@@ -129,8 +131,9 @@ type ui struct {
 func Run(c *ctl.Controller) {
 	u := &ui{c: c, checks: map[string]*widget.Bool{}, scale: 1.25}
 	if v, err := strconv.ParseFloat(os.Getenv("DOOM_BRIDGE_SCALE"), 32); err == nil && v > 0.3 && v < 5 {
-		u.scale = float32(v)
+		u.scale, u.fixedScale = float32(v), true
 	}
+	u.uiPercent = c.Config().UIPercent
 	u.colList.Axis = layout.Vertical
 	u.setList.Axis = layout.Vertical
 	u.portList.Axis = layout.Vertical
@@ -159,6 +162,7 @@ func Run(c *ctl.Controller) {
 	mk("IWAD folder (the folder with DOOM2.WAD and friends)", "/home/deck/Documents/doom/iwad", func(c ctlCfg) string { return c.IWADDir })
 	mk("Saves folder (empty: <download folder>/saves; may use ~, <package> and <port>)", "~/Documents/games/doom/saves/<package>/<port>", func(c ctlCfg) string { return c.SavesDir })
 	mk("This device's name on the server (letters, digits, hyphens)", "steamdeck", func(c ctlCfg) string { return c.DeviceID })
+	mk("Interface size in % (empty: fitted to the screen; 50 to 200)", "100", func(c ctlCfg) string { return c.UIPercent })
 	u.pullFrom.SingleLine = true
 	u.savesTok.SingleLine = true
 	u.savesTok.Mask = '•'
@@ -168,7 +172,7 @@ func Run(c *ctl.Controller) {
 
 	go func() {
 		u.w = new(app.Window)
-		u.w.Option(app.Title("Doom Bridge"), app.Size(unit.Dp(1100), unit.Dp(700)))
+		u.w.Option(app.Title("Doom Bridge"), app.Size(unit.Dp(1280), unit.Dp(800)))
 		c.OnChange = func() { u.w.Invalidate() }
 		u.checkUpdate()
 		if cfg0 := c.Config(); cfg0.AutoSyncSaves && cfg0.ServerURL != "" && cfg0.SavesToken != "" {
@@ -315,11 +319,23 @@ func (u *ui) updateBanner(gtx layout.Context, running bool) layout.Dimensions {
 	})
 }
 
+// rescale fits text and controls to the window, whatever the screen's resolution.
+func (u *ui) rescale(size image.Point, pxPerDp float32) {
+	if !u.fixedScale && pxPerDp > 0 {
+		u.scale = config.UIScale(float32(size.X)/pxPerDp, float32(size.Y)/pxPerDp, u.uiPercent)
+	}
+	u.th.TextSize = unit.Sp(18 * u.scale)
+	u.th.FingerSize = u.dp(38)
+}
+
 func (u *ui) dp(v float32) unit.Dp { return unit.Dp(v * u.scale) }
 
 func (u *ui) loadSettings() {
 	cfg := u.c.Config()
-	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir, cfg.CouchDoomPath, cfg.IWADDir, cfg.SavesDir, cfg.DeviceID}
+	cc := ctlCfg{cfg.ServerURL, cfg.Engine, cfg.DefaultIWAD, cfg.LibraryDir, cfg.OptionsPath, cfg.CouchDoomStateDir, cfg.CouchDoomPath, cfg.IWADDir, cfg.SavesDir, cfg.DeviceID, ""}
+	if cfg.UIPercent > 0 {
+		cc.UIPercent = strconv.Itoa(cfg.UIPercent)
+	}
 	u.sepSaves.Value = !cfg.SharedSaves
 	u.autoSaves.Value = cfg.AutoSyncSaves
 	for _, f := range u.fields {
@@ -340,7 +356,16 @@ func (u *ui) saveSettings() error {
 	}
 	tok := strings.TrimSpace(u.token.Text())
 	stok := strings.TrimSpace(u.savesTok.Text())
+	percent := 0
+	if v := strings.TrimSuffix(vals[10], "%"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 50 || n > 200 {
+			return fmt.Errorf("interface size must be a number from 50 to 200, or empty")
+		}
+		percent = n
+	}
 	err := u.c.Update(func(c *config.Config) {
+		c.UIPercent = percent
 		c.ServerURL, c.Engine, c.DefaultIWAD, c.LibraryDir, c.OptionsPath, c.CouchDoomStateDir, c.CouchDoomPath, c.IWADDir, c.SavesDir = vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6], vals[7], vals[8]
 		c.DeviceID = vals[9]
 		if stok != "" {
@@ -355,6 +380,7 @@ func (u *ui) saveSettings() error {
 	if err != nil {
 		return err
 	}
+	u.uiPercent = percent
 	if len(u.c.Config().Ports) == 0 {
 		u.c.ScanPorts() // nothing to launch with yet: look on this device
 	}
@@ -497,6 +523,7 @@ func (u *ui) loop() error {
 			}
 			gtx := app.NewContext(&ops, e)
 			paint.Fill(gtx.Ops, u.th.Palette.Bg)
+			u.rescale(e.Size, e.Metric.PxPerDp)
 			u.handle(gtx)
 			layout.UniformInset(u.dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				switch u.screen {
@@ -1004,36 +1031,35 @@ func (u *ui) editorRow(gtx layout.Context, label, hint string, ed *widget.Editor
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// openProgram replaces this process with the program, so Game Mode (which tracks this process)
-// carries straight on into it.
+// openProgram runs couch-doom and comes back to Doom Bridge when it closes. This process is
+// replaced by a shell that waits for couch-doom and then starts the bridge again, so Game Mode
+// (which tracks this process) stays with it, and the new window checks the saves afresh.
 func openProgram(path string) error {
-	if path == "" {
-		return fmt.Errorf("no couch-doom program is set")
-	}
-	info, err := os.Stat(path)
+	path, err := couchdoom.Program(path)
 	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return err
 	}
-	if info.IsDir() {
-		// A folder was entered instead of the program: use the program inside it.
-		exe := couchdoom.LocateNear(filepath.Join(path, "state"))
-		if exe == "" {
-			return fmt.Errorf("%s is a folder; set the couch-doom program file itself", path)
-		}
-		path = exe
-	} else if info.Mode().Perm()&0o111 == 0 {
-		// Downloads often lose the executable bit.
-		if err := os.Chmod(path, info.Mode().Perm()|0o111); err != nil {
-			return fmt.Errorf("%s is not executable and could not be made executable (%v); run: chmod +x %q", path, err, path)
+	self := os.Getenv("APPIMAGE") // inside an AppImage the executable's own path does not last
+	if self == "" {
+		if self, err = os.Executable(); err != nil {
+			return err
 		}
 	}
+	self, err = filepath.Abs(self)
+	if err != nil {
+		return err
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a program", path)
+	}
+	wd, _ := os.Getwd()
 	if err := os.Chdir(filepath.Dir(path)); err != nil {
 		return err
 	}
-	if err := syscall.Exec(path, []string{path}, os.Environ()); err != nil {
-		if errors.Is(err, syscall.EACCES) {
-			return fmt.Errorf("%s: permission denied. If the file is executable, its folder may be mounted noexec, or it is not a program; check the path in Settings", path)
-		}
+	const script = `"$1"; cd "$2"; shift 2; exec "$@"`
+	args := append([]string{"sh", "-c", script, "sh", path, wd, self}, os.Args[1:]...)
+	if err := syscall.Exec("/bin/sh", args, os.Environ()); err != nil {
+		_ = os.Chdir(wd)
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	return nil

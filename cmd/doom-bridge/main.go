@@ -32,7 +32,7 @@ func main() {
 	cfgPath := flag.String("config", config.DefaultPath(), "path of the config file")
 	noOpen := flag.Bool("no-open", false, "with the web command: do not open the browser")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: doom-bridge [flags] [web|sync]\n\n  (no command)  open the window (use this in Game Mode)\n  web           serve the same screen as a local web page for a desktop browser\n  sync          headless: sync the collections chosen last time\n  saves         headless: sync saved games and port config with the server\n  saves pull <device>   copy another device's saves here\n\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: doom-bridge [flags] [web|sync|saves|play]\n\n  (no command)  open the window (use this in Game Mode)\n  web           serve the same screen as a local web page for a desktop browser\n  sync          headless: sync the collections chosen last time\n  saves         headless: sync saved games and port config with the server\n  saves pull <device>   copy another device's saves here\n  play          headless: sync saves, run couch-doom, sync saves again\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -45,6 +45,9 @@ func main() {
 	}
 	if flag.Arg(0) == "saves" {
 		os.Exit(headlessSaves(cfg, flag.Arg(1), flag.Arg(2)))
+	}
+	if flag.Arg(0) == "play" && flag.NArg() == 1 {
+		os.Exit(play(cfg))
 	}
 	if flag.NArg() == 0 {
 		gui.Run(ctl.New(*cfgPath, cfg))
@@ -143,5 +146,35 @@ func headlessSaves(cfg *config.Config, sub, device string) int {
 		fmt.Println("Warning:", w)
 	}
 	fmt.Printf("Saves: %d uploaded, %d downloaded, %d conflict(s), %d unchanged\n", res.Uploaded, res.Downloaded, res.Conflicts, res.Unchanged)
+	return 0
+}
+
+// play runs couch-doom between two saves syncs. A failed sync (offline, say) never keeps the
+// player from playing; the exit code then reports it.
+func play(cfg *config.Config) int {
+	exe, err := couchdoom.Program(cfg.CouchDoomPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "couch-doom:", err)
+		return 1
+	}
+	syncSaves := func() int {
+		if cfg.ServerURL == "" || cfg.SavesToken == "" {
+			fmt.Println("Saves sync is not set up; skipped")
+			return 0
+		}
+		return headlessSaves(cfg, "", "")
+	}
+	before := syncSaves()
+	cmd := exec.Command(exe)
+	cmd.Dir = filepath.Dir(exe)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	runErr := cmd.Run()
+	if runErr != nil {
+		fmt.Fprintln(os.Stderr, "couch-doom:", runErr)
+	}
+	after := syncSaves()
+	if runErr != nil || before != 0 || after != 0 {
+		return 1
+	}
 	return 0
 }
