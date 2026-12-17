@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -71,5 +72,26 @@ func TestCheckAndApply(t *testing.T) {
 	}
 	if m, _ := filepath.Glob(filepath.Join(filepath.Dir(exe), ".doom-bridge-update-*")); len(m) != 0 {
 		t.Fatalf("temp files left: %v", m)
+	}
+}
+
+func TestAppImageCopyUpdatesFromTheAppImageAsset(t *testing.T) {
+	img := filepath.Join(t.TempDir(), "Doom-Bridge.AppImage")
+	os.WriteFile(img, []byte("old"), 0o755)
+	t.Setenv("APPIMAGE", img)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"tag_name":"v2.0.0","assets":[`+
+			`{"name":%q,"browser_download_url":%q,"size":1,"digest":"sha256:%064d"},`+
+			`{"name":%q,"browser_download_url":%q,"size":2,"digest":"sha256:%064d"}]}`,
+			AssetName, srv.URL+"/bin", 1, AppImageAssetName, srv.URL+"/img", 2)
+	}))
+	defer srv.Close()
+	rel, err := check(context.Background(), srv.Client(), srv.URL, "v1.0.0")
+	if err != nil || rel == nil || !strings.HasSuffix(rel.URL, "/img") {
+		t.Fatalf("got %+v %v", rel, err)
+	}
+	if p, err := target(); err != nil || p != img {
+		t.Fatalf("target = %q %v", p, err)
 	}
 }

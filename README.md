@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" alt="doom-bridge logo" width="96" height="96"></p>
+
 # doom-bridge
 
 Small companion app for the Steam Deck. It pulls the collections you choose from a
@@ -31,7 +33,9 @@ state in `~/.local/share/doom-bridge/state.json`.
 On start the window checks the latest GitHub release of `kdmn2/doom-bridge`; if it is newer than
 the running build it shows a banner with **Update** / **Later**. Update downloads the
 `doom-bridge-linux-amd64` asset, verifies its SHA-256 against the release's digest, replaces the
-binary in place and restarts. Builds without a version (`dev`, the default) never check.
+binary in place and restarts. A copy started from the AppImage (`doom-bridge-x86_64.AppImage`, attached
+to every release for double-click use) updates the AppImage file itself from the matching asset.
+Builds without a version (`dev`, the default) never check.
 Publish a version with `scripts/release.sh v1.2.3` (needs `gh` and Docker; the repo must be public).
 
 ## couch-doom and saves

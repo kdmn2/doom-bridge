@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Doom Bridge
+Comment=Sync Doom WAD Manager collections and saves to couch-doom
+Exec=doom-bridge
+Icon=doom-bridge
+Categories=Game;Utility;
+Terminal=false

@@ -24,8 +24,43 @@ var Version = "dev"
 const (
 	// AssetName is the release asset holding the Linux x86-64 binary.
 	AssetName = "doom-bridge-linux-amd64"
-	apiURL    = "https://api.github.com/repos/kdmn2/doom-bridge/releases/latest"
+	// AppImageAssetName is the release asset holding the same build as an AppImage.
+	AppImageAssetName = "doom-bridge-x86_64.AppImage"
+	apiURL            = "https://api.github.com/repos/kdmn2/doom-bridge/releases/latest"
 )
+
+// appImagePath is the AppImage file this process was started from ("" when run as a plain binary).
+// Inside an AppImage the executable sits on a read-only mount, so updates replace the file itself.
+func appImagePath() string {
+	p := os.Getenv("APPIMAGE")
+	if p == "" || !filepath.IsAbs(p) {
+		return ""
+	}
+	if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
+		return ""
+	}
+	return p
+}
+
+// assetName is the release asset this running copy updates itself from.
+func assetName() string {
+	if appImagePath() != "" {
+		return AppImageAssetName
+	}
+	return AssetName
+}
+
+// target is the file an update replaces.
+func target() (string, error) {
+	if p := appImagePath(); p != "" {
+		return p, nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(exe)
+}
 
 // Release describes a published version newer than the running one.
 type Release struct {
@@ -77,7 +112,7 @@ func check(ctx context.Context, hc *http.Client, url, current string) (*Release,
 		return nil, nil
 	}
 	for _, a := range r.Assets {
-		if a.Name != AssetName {
+		if a.Name != assetName() {
 			continue
 		}
 		sum := strings.TrimPrefix(a.Digest, "sha256:")
@@ -92,11 +127,8 @@ func check(ctx context.Context, hc *http.Client, url, current string) (*Release,
 // Apply downloads rel, verifies it and atomically replaces the running executable.
 // progress (may be nil) receives bytes downloaded so far.
 func Apply(ctx context.Context, rel *Release, progress func(int64)) error {
-	exe, err := os.Executable()
+	exe, err := target()
 	if err != nil {
-		return err
-	}
-	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return err
 	}
 	return apply(ctx, http.DefaultClient, rel, exe, progress)
@@ -155,6 +187,9 @@ func apply(ctx context.Context, hc *http.Client, rel *Release, exe string, progr
 
 // Restart replaces the current process with the (updated) executable and the same arguments.
 func Restart() error {
+	if p := appImagePath(); p != "" {
+		return syscall.Exec(p, os.Args, os.Environ())
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err

@@ -2,10 +2,14 @@
 package gui
 
 import (
+	"bytes"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
+	"image"
 	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -645,12 +649,35 @@ func fmtBytes(n int64) string {
 	return fmt.Sprintf("%d KB", n/1000)
 }
 
+//go:embed icon.png
+var iconPNG []byte
+
+var iconOp = func() paint.ImageOp {
+	img, err := png.Decode(bytes.NewReader(iconPNG))
+	if err != nil {
+		return paint.ImageOp{}
+	}
+	return paint.NewImageOp(img)
+}()
+
+// logo draws the app icon at a square size of dp.
+func (u *ui) logo(gtx layout.Context, dp float32) layout.Dimensions {
+	px := gtx.Dp(u.dp(dp))
+	if iconOp.Size().X == 0 {
+		return layout.Dimensions{}
+	}
+	gtx.Constraints = layout.Exact(image.Pt(px, px))
+	return widget.Image{Src: iconOp, Fit: widget.Contain, Position: layout.Center}.Layout(gtx)
+}
+
 func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
 	job := u.c.Job()
 	gap := layout.Spacer{Height: u.dp(10)}.Layout
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.logo(gtx, 40) }),
+				layout.Rigid(layout.Spacer{Width: u.dp(10)}.Layout),
 				layout.Flexed(1, u.label("Doom Bridge", u.th.Palette.Fg, 26)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.button(gtx, &u.settings, "Settings", false, !job.Running)
