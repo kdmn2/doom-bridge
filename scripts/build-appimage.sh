@@ -10,7 +10,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tool_version=1.9.1
-tool_sha256="${APPIMAGETOOL_SHA256:-ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0}" # appimagetool  x86_64 as downloaded and used for v0.8.3
+tool_sha256="${APPIMAGETOOL_SHA256:-ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0}" # appimagetool 1.9.1 x86_64, as used for v0.8.3
 bin=dist/doom-bridge
 out=dist/doom-bridge-x86_64.AppImage
 [[ -x "$bin" ]] || { echo "build $bin first (scripts/build-linux.sh)" >&2; exit 1; }
