@@ -29,53 +29,45 @@ func findCI(dir, name string) string {
 }
 
 // IsBaseDir reports whether dir holds a Quake install: an id1 folder with pak0.pak.
-func IsBaseDir(dir string) bool {
-	id1 := findCI(dir, "id1")
-	return id1 != "" && isDir(id1) && findCI(id1, "pak0.pak") != ""
+func IsBaseDir(dir string) bool { return Quake1.IsBaseDir(dir) }
+
+// IsBaseDir reports whether dir holds the game: its base folder with the identifying file.
+func (s *Spec) IsBaseDir(dir string) bool {
+	b := findCI(dir, s.BaseFolder)
+	return b != "" && isDir(b) && findCI(b, s.IdentFile) != ""
 }
 
-// baseDirCandidates are the folders a Quake install is usually in, below home.
-func baseDirCandidates(home string) []string {
-	c := []string{
-		".ironwail", ".quakespasm", ".vkquake", ".local/share/vkQuake", ".local/share/ironwail",
-		"quake", "Quake", "Games/quake", "Games/Quake", "Games/gog/quake", "Games/gog/Quake",
-		"Games/Heroic/Quake", "GOG Games/Quake", "Documents/games/quake",
-		".local/share/Steam/steamapps/common/Quake", ".local/share/Steam/steamapps/common/Quake/rerelease",
-		".steam/steam/steamapps/common/Quake", ".steam/steam/steamapps/common/Quake/rerelease",
-	}
+// baseDirCandidates are the folders an install is usually in: below home, in Steam libraries
+// (also on SD cards) and in the ports' Flatpak data folders.
+func (s *Spec) baseDirCandidates(home string) []string {
 	var out []string
-	for _, p := range c {
+	for _, p := range s.home {
 		out = append(out, filepath.Join(home, p))
 	}
-	// Flatpak ports keep their data in their sandbox's home.
-	for _, d := range FlatpakDataDirs(home) {
-		for _, sub := range []string{"", "data", "data/ironwail", "data/vkQuake", ".ironwail", ".quakespasm", ".vkquake"} {
+	for _, lib := range steamLibraries(home) {
+		for _, d := range s.steam {
+			out = append(out, filepath.Join(lib, d))
+		}
+	}
+	for _, d := range s.FlatpakDataDirs(home) {
+		for _, sub := range s.flatpakSubdirs {
 			out = append(out, filepath.Join(d, sub))
 		}
 	}
 	return out
 }
 
-// sdCardCandidates are Steam libraries on removable media (the Deck's SD card).
-func sdCardCandidates() []string {
-	var out []string
-	for _, pat := range []string{"/run/media/*/steamapps/common/Quake", "/run/media/*/*/steamapps/common/Quake"} {
-		m, _ := filepath.Glob(pat)
-		for _, p := range m {
-			out = append(out, p, filepath.Join(p, "rerelease"))
-		}
-	}
-	return out
-}
+// FindBaseDirs lists the Quake base folders found (see Spec.FindBaseDirs).
+func FindBaseDirs(home string) []string { return Quake1.FindBaseDirs(home) }
 
-// FindBaseDirs lists the Quake base folders found below home and on SD cards, best guesses first,
-// without duplicates.
-func FindBaseDirs(home string) []string {
-	cands := append(baseDirCandidates(home), sdCardCandidates()...)
-	// Also any folder a little below ~/Games that holds an id1 folder.
+// FindBaseDirs lists the game's base folders found below home, in Steam libraries and on SD
+// cards, best guesses first, without duplicates.
+func (s *Spec) FindBaseDirs(home string) []string {
+	cands := s.baseDirCandidates(home)
+	// Also any folder a little below ~/Games that holds the base game folder.
 	for _, root := range []string{filepath.Join(home, "Games"), filepath.Join(home, "GOG Games")} {
 		fsutil.Walk(root, 4, func(p string) {
-			if strings.EqualFold(filepath.Base(p), "pak0.pak") && strings.EqualFold(filepath.Base(filepath.Dir(p)), "id1") {
+			if strings.EqualFold(filepath.Base(p), s.IdentFile) && strings.EqualFold(filepath.Base(filepath.Dir(p)), s.BaseFolder) {
 				cands = append(cands, filepath.Dir(filepath.Dir(p)))
 			}
 		})
@@ -83,7 +75,7 @@ func FindBaseDirs(home string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, c := range cands {
-		if !IsBaseDir(c) {
+		if !s.IsBaseDir(c) {
 			continue
 		}
 		key := c
@@ -116,20 +108,20 @@ func (b BaseGame) Flag() string {
 	return ""
 }
 
-// slugFolder is the usual folder of a base game slug.
-func slugFolder(id string) string {
-	switch strings.ToLower(id) {
-	case "", "quake", "id1":
-		return "id1"
-	}
-	return strings.ToLower(id)
-}
-
-// BaseGames finds base games in one Quake base folder by the SHA-256 of their pak0.pak; it hashes
-// each folder's pak0.pak once.
+// BaseGames finds base games in one base folder by the SHA-256 of their identifying file
+// (pak0.pak for Quake); it hashes each folder's file once. Spec nil means Quake.
 type BaseGames struct {
 	BaseDir string
+	Spec    *Spec
 	bySum   map[string]string // sha256 -> folder name
+	ident   string            // the file bySum was built from
+}
+
+func (x *BaseGames) spec() *Spec {
+	if x.Spec == nil {
+		return &Quake1
+	}
+	return x.Spec
 }
 
 func (x *BaseGames) index() {
@@ -142,7 +134,7 @@ func (x *BaseGames) index() {
 		if !e.IsDir() && e.Type()&os.ModeSymlink == 0 {
 			continue
 		}
-		pak := findCI(filepath.Join(x.BaseDir, e.Name()), "pak0.pak")
+		pak := findCI(filepath.Join(x.BaseDir, e.Name()), x.ident)
 		if pak == "" {
 			continue
 		}
@@ -154,12 +146,31 @@ func (x *BaseGames) index() {
 	}
 }
 
-// Find locates base game id. With trusted hashes, a folder whose pak0.pak matches one of them is
-// required; without, the slug's usual folder (quake: id1) just has to hold a pak0.pak.
+// Find locates base game id. With trusted hashes, a folder whose identifying file matches one of
+// them is required; without, the slug's usual folder (quake: id1) just has to hold that file.
 func (x *BaseGames) Find(id, title string, trusted []string) (BaseGame, error) {
+	return x.FindIn(id, title, "", "", trusted)
+}
+
+// FindIn is Find with the folder and identifying file the server sent ("" = the spec's usual
+// ones).
+func (x *BaseGames) FindIn(id, title, folder, ident string, trusted []string) (BaseGame, error) {
 	name := title
 	if name == "" {
 		name = id
+	}
+	sp := x.spec()
+	if folder == "" {
+		folder = sp.Folder(id)
+	}
+	if ident == "" {
+		ident = sp.IdentFile
+		if folder != sp.BaseFolder && sp.ID == "halflife" {
+			ident = "liblist.gam" // expansions have no halflife.wad of their own
+		}
+	}
+	if x.ident != ident {
+		x.ident, x.bySum = ident, nil
 	}
 	if len(trusted) > 0 {
 		x.index()
@@ -168,11 +179,11 @@ func (x *BaseGames) Find(id, title string, trusted []string) (BaseGame, error) {
 				return BaseGame{ID: id, Folder: f}, nil
 			}
 		}
-		return BaseGame{}, fmt.Errorf("needs %s, but no pak0.pak in %s matches it (it is never downloaded; copy the game there)", name, x.BaseDir)
+		return BaseGame{}, fmt.Errorf("needs %s, but no %s in %s matches it (it is never downloaded; copy the game there)", name, ident, x.BaseDir)
 	}
-	dir := findCI(x.BaseDir, slugFolder(id))
-	if dir == "" || findCI(dir, "pak0.pak") == "" {
-		return BaseGame{}, fmt.Errorf("needs %s, but %s has no pak0.pak", name, filepath.Join(x.BaseDir, slugFolder(id)))
+	dir := findCI(x.BaseDir, folder)
+	if dir == "" || findCI(dir, ident) == "" {
+		return BaseGame{}, fmt.Errorf("needs %s, but %s has no %s", name, filepath.Join(x.BaseDir, folder), ident)
 	}
 	return BaseGame{ID: id, Folder: filepath.Base(dir)}, nil
 }

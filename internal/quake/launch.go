@@ -2,12 +2,13 @@ package quake
 
 import (
 	"errors"
+	"os"
 	"os/exec"
-	"strings"
 )
 
 // Launch is what starting one installed mod needs.
 type Launch struct {
+	Spec     *Spec // nil = Quake
 	BaseDir  string
 	Gamedir  string
 	BaseGame string // base game slug: quake, hipnotic, rogue
@@ -15,37 +16,37 @@ type Launch struct {
 	Extra    string // extra arguments, split on spaces
 }
 
-// Args builds the port's command line: -basedir, -game, the mission pack switch, the extra
-// arguments, then +map. Without a gamedir the port starts plain Quake.
-func (l Launch) Args() []string {
-	args := []string{"-basedir", l.BaseDir}
-	if l.Gamedir != "" {
-		args = append(args, "-game", l.Gamedir)
-		if f := (BaseGame{ID: l.BaseGame}).Flag(); f != "" {
-			args = append(args, f)
-		}
+func (l Launch) spec() *Spec {
+	if l.Spec == nil {
+		return &Quake1
 	}
-	args = append(args, strings.Fields(l.Extra)...)
-	if m := strings.TrimSpace(l.StartMap); m != "" && l.Gamedir != "" {
-		args = append(args, "+map", m)
-	}
-	return args
+	return l.Spec
 }
+
+// Args builds a Quake port's command line: -basedir, -game, the mission pack switch, the extra
+// arguments, then +map. Without a gamedir the port starts plain Quake.
+func (l Launch) Args() []string { return l.ArgsFor(Port{}) }
+
+// ArgsFor builds port's command line for the launch's game.
+func (l Launch) ArgsFor(p Port) []string { return l.spec().args(p, l) }
 
 // Command returns the command that starts the mod with port. A Flatpak is given access to the
 // base folder, which is usually outside its sandbox.
 func (l Launch) Command(p Port) (*exec.Cmd, error) {
 	if l.BaseDir == "" {
-		return nil, errors.New("no Quake base folder set")
+		return nil, errors.New("no " + l.spec().Title + " base folder set")
 	}
 	if p.Flatpak != "" {
-		args := append([]string{"run", "--filesystem=" + l.BaseDir, p.Flatpak}, l.Args()...)
+		args := append([]string{"run", "--filesystem=" + l.BaseDir, p.Flatpak}, l.ArgsFor(p)...)
 		return exec.Command("flatpak", args...), nil
 	}
 	if prob := p.Problem(); prob != "" {
 		return nil, errors.New(p.Name + ": " + prob)
 	}
-	cmd := exec.Command(p.Path, l.Args()...)
+	cmd := exec.Command(p.Path, l.ArgsFor(p)...)
 	cmd.Dir = l.BaseDir
+	if l.spec().ID == "halflife" && p.Name != SteamHalfLife {
+		cmd.Env = append(os.Environ(), "XASH3D_BASEDIR="+l.BaseDir) // Xash3D reads the game folder from here
+	}
 	return cmd, nil
 }

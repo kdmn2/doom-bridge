@@ -25,16 +25,6 @@ func qport(name, filePattern, flatpak string) knownPort {
 	return knownPort{name, regexp.MustCompile(`^(` + filePattern + `)([-_.]?v?[0-9][-_.0-9a-z]*)?([-_.](linux64|linux|x86_64|amd64|x64|64))*(\.appimage|\.x86_64)?$`), flatpak}
 }
 
-// KnownPorts lists the ports in order of preference: Ironwail first.
-var knownPorts = []knownPort{
-	qport("Ironwail", `ironwail`, "io.github.andrei_drexler.ironwail"),
-	qport("Quakespasm-Spiked", `quakespasm-spiked|quakespasm_spiked|qss`, ""),
-	qport("Quakespasm", `quakespasm`, "io.sourceforge.quakespasm.QuakeSpasm"), // Flatpak ID: guess
-	qport("vkQuake", `vkquake`, "io.github.Novum.vkQuake"),
-	qport("FTEQW", `fteqw|fteqw64|fteqw-sdl2|fteqw-gl|fteqw-glsdl2`, "info.triptohell.fteqw"), // Flatpak ID: guess
-	qport("DarkPlaces", `darkplaces|darkplaces-sdl|darkplaces-glx`, ""),
-}
-
 // Port is a Quake source port: a program, or a Flatpak run through the flatpak command.
 type Port struct {
 	Name    string `json:"name"`
@@ -62,13 +52,21 @@ var homeRoots = []string{"Apps", "Applications", "Games", "Documents/games", "Do
 
 const maxDepth = 3
 
-// ScanPorts looks for Quake ports: programs and AppImages below home's usual folders and in the
-// PATH directories, and Flatpaks in flatpakRoots. The first match of each kind wins.
+// ScanPorts looks for Quake ports (see Spec.ScanPorts).
 func ScanPorts(home string, pathDirs, flatpakRoots []string) []Port {
+	return Quake1.ScanPorts(home, pathDirs, flatpakRoots)
+}
+
+// ScanPorts looks for the game's ports: programs and AppImages below home's usual folders and in
+// the PATH directories, and Flatpaks in flatpakRoots. The first match of each kind wins.
+func (s *Spec) ScanPorts(home string, pathDirs, flatpakRoots []string) []Port {
 	found := map[string]Port{}
 	consider := func(p string) {
 		base := strings.ToLower(filepath.Base(p))
-		for _, kp := range knownPorts {
+		for _, kp := range s.ports {
+			if kp.File == nil {
+				continue
+			}
 			if _, dup := found[kp.Name]; dup || !kp.File.MatchString(base) {
 				continue
 			}
@@ -88,12 +86,21 @@ func ScanPorts(home string, pathDirs, flatpakRoots []string) []Port {
 		}
 	}
 	var out []Port
-	for _, kp := range knownPorts {
+	if s.ID == "halflife" {
+		// Steam's own Half-Life, started through the steam command.
+		for _, d := range pathDirs {
+			if st := filepath.Join(d, "steam"); d != "" && runner.ProgramProblem(st) == "" {
+				out = append(out, Port{Name: SteamHalfLife, Path: st})
+				break
+			}
+		}
+	}
+	for _, kp := range s.ports {
 		if p, ok := found[kp.Name]; ok {
 			out = append(out, p)
 		}
 	}
-	for _, kp := range knownPorts {
+	for _, kp := range s.ports {
 		if kp.Flatpak == "" {
 			continue
 		}
@@ -107,11 +114,14 @@ func ScanPorts(home string, pathDirs, flatpakRoots []string) []Port {
 	return out
 }
 
+// PortFromPath makes a Quake port of a program chosen by hand (see Spec.PortFromPath).
+func PortFromPath(p string) Port { return Quake1.PortFromPath(p) }
+
 // PortFromPath makes a port of a program chosen by hand, named after the known port it looks like.
-func PortFromPath(p string) Port {
+func (s *Spec) PortFromPath(p string) Port {
 	base := strings.ToLower(filepath.Base(p))
-	for _, kp := range knownPorts {
-		if kp.File.MatchString(base) {
+	for _, kp := range s.ports {
+		if kp.File != nil && kp.File.MatchString(base) {
 			return Port{Name: kp.Name, Path: p}
 		}
 	}
@@ -134,11 +144,16 @@ func (p Port) ProcessName() string {
 	case p.Path != "":
 		n = strings.ToLower(filepath.Base(p.Path))
 	case p.Flatpak != "":
-		for _, kp := range knownPorts {
-			if kp.Flatpak == p.Flatpak {
-				n = strings.ToLower(kp.Name)
+		for _, sp := range Specs {
+			for _, kp := range sp.ports {
+				if kp.Flatpak == p.Flatpak {
+					n = strings.ToLower(kp.Name)
+				}
 			}
 		}
+	}
+	if p.Name == SteamHalfLife {
+		n = "hl_linux" // the game's process, not steam's
 	}
 	if len(n) > 15 {
 		n = n[:15]
@@ -146,10 +161,13 @@ func (p Port) ProcessName() string {
 	return n
 }
 
-// FlatpakDataDirs lists the per-app folders of the known Flatpaks below home.
-func FlatpakDataDirs(home string) []string {
+// FlatpakDataDirs lists the per-app folders of the known Quake Flatpaks below home.
+func FlatpakDataDirs(home string) []string { return Quake1.FlatpakDataDirs(home) }
+
+// FlatpakDataDirs lists the per-app folders of the game's known Flatpaks below home.
+func (s *Spec) FlatpakDataDirs(home string) []string {
 	var out []string
-	for _, kp := range knownPorts {
+	for _, kp := range s.ports {
 		if kp.Flatpak != "" {
 			out = append(out, filepath.Join(home, ".var", "app", kp.Flatpak))
 		}

@@ -107,7 +107,7 @@ type Collection struct {
 
 type Package struct {
 	PackageID       string   `json:"packageId"`
-	Family          string   `json:"family"` // "doom" or "quake"; empty from older servers, see GameFamily
+	Family          string   `json:"family"` // game family; empty from older servers, see GameFamily
 	Title           string   `json:"title"`
 	Authors         []string `json:"authors"`
 	Summary         string   `json:"summary"`
@@ -131,6 +131,12 @@ type Iwad struct {
 	FileID        string   `json:"fileId"`
 	Size          int64    `json:"size"`
 	Sha256        string   `json:"sha256"`
+	// Family, BaseDir and IdentFile describe base games of the newer families (servers from
+	// before them leave these empty): the base game's folder inside the game's base folder
+	// (baseq2, valve) and the file TrustedSha256 refers to (pak0.pak, DUKE3D.GRP).
+	Family    string `json:"family,omitempty"`
+	BaseDir   string `json:"baseDir,omitempty"`
+	IdentFile string `json:"identFile,omitempty"`
 }
 
 type LoadEntry struct {
@@ -149,19 +155,44 @@ type LoadEntry struct {
 	InstallDir string `json:"installDir,omitempty"`
 }
 
-// Game families a package or manifest can belong to.
+// Game families a package or manifest can belong to (the server's docs/GAMES.md).
 const (
-	FamilyDoom  = "doom"
-	FamilyQuake = "quake"
+	FamilyDoom     = "doom"
+	FamilyQuake    = "quake"
+	FamilyQuake2   = "quake2"
+	FamilyHalfLife = "halflife"
+	FamilyBuild    = "build"
 )
 
+// KnownFamilies are the families this bridge can install.
+var KnownFamilies = []string{FamilyDoom, FamilyQuake, FamilyQuake2, FamilyHalfLife, FamilyBuild}
+
 // GameFamily normalises a family field: servers from before Quake support send none, which
-// means Doom.
+// means Doom. A family this bridge does not know yields "", so its packages are skipped rather
+// than installed as something else.
 func GameFamily(f string) string {
-	if strings.EqualFold(strings.TrimSpace(f), FamilyQuake) {
-		return FamilyQuake
+	f = strings.ToLower(strings.TrimSpace(f))
+	if f == "" {
+		return FamilyDoom
 	}
-	return FamilyDoom
+	for _, k := range KnownFamilies {
+		if f == k {
+			return k
+		}
+	}
+	return ""
+}
+
+// IsGameDirFamily reports a family whose mods are unpacked into a mod folder.
+func IsGameDirFamily(f string) bool {
+	return f == FamilyQuake || f == FamilyQuake2 || f == FamilyHalfLife
+}
+
+// Layout says how a release installs (servers from before it send none; see GameDir).
+type Layout struct {
+	Model    string `json:"model"` // "loadorder" or "gamedir"
+	GameDir  string `json:"gamedir,omitempty"`
+	StartMap string `json:"startMap,omitempty"`
 }
 
 // QuakeInfo is the Quake part of a manifest.
@@ -173,9 +204,19 @@ type QuakeInfo struct {
 type Manifest struct {
 	RootReleaseID string      `json:"rootReleaseId"`
 	Family        string      `json:"family"` // see GameFamily
+	Layout        *Layout     `json:"layout"` // absent from older servers
 	Quake         *QuakeInfo  `json:"quake"`  // present only for Quake
-	Iwad          *Iwad       `json:"iwad"`   // for Quake: the base game (pak0.pak hashes)
+	Iwad          *Iwad       `json:"iwad"`   // for gamedir families: the base game
 	LoadOrder     []LoadEntry `json:"loadOrder"`
+}
+
+// GameDir returns the mod folder a gamedir-family manifest installs into, from the layout block
+// or, from older servers, the quake block; nil when there is none.
+func (m *Manifest) GameDir() *QuakeInfo {
+	if m.Layout != nil && m.Layout.Model == "gamedir" && m.Layout.GameDir != "" {
+		return &QuakeInfo{Gamedir: m.Layout.GameDir, StartMap: m.Layout.StartMap}
+	}
+	return m.Quake
 }
 
 func (c *Client) newRequest(ctx context.Context, path string, q url.Values) (*http.Request, error) {
