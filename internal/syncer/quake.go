@@ -40,7 +40,7 @@ func SyncGameDir(ctx context.Context, d Deps, game string, selected []string) (*
 	if spec == nil {
 		return nil, fmt.Errorf("%s is not a game installed into a mod folder", game)
 	}
-	basedir := d.Cfg.Settings(game).BaseDir
+	basedir := d.Cfg.For(game).BaseDir
 	if basedir == "" {
 		return nil, fmt.Errorf("the %s base folder is not set (Settings, in %s mode)", spec.Title, spec.Title)
 	}
@@ -300,6 +300,8 @@ func ForGame(game string) func(context.Context, Deps, []string) (*Result, error)
 	switch game {
 	case "", "doom":
 		return Sync
+	case "build":
+		return SyncBuild
 	case "quake", "quake2", "halflife":
 		return func(ctx context.Context, d Deps, sel []string) (*Result, error) {
 			return SyncGameDir(ctx, d, game, sel)

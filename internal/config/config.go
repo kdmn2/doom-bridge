@@ -55,9 +55,6 @@ type Quake struct {
 	DataDirs map[string]string `json:"data_dirs,omitempty"`
 }
 
-// GameSettings is the settings type of one game.
-type GameSettings = Quake
-
 // Game modes: the game families (the server's docs/GAMES.md).
 const (
 	GameDoom     = "doom"
@@ -110,6 +107,33 @@ func (c *Config) Settings(game string) *Quake {
 	}
 	return c.Games[game]
 }
+
+// Clone returns a copy that shares nothing changeable with c's per-game settings, so it can be
+// changed while c is still read elsewhere.
+func (c Config) Clone() Config {
+	if c.Games != nil {
+		g := make(map[string]*Quake, len(c.Games))
+		for k, v := range c.Games {
+			if v != nil {
+				cp := *v
+				cp.Ports = append([]quake.Port(nil), v.Ports...)
+				if v.DataDirs != nil {
+					cp.DataDirs = make(map[string]string, len(v.DataDirs))
+					for dk, dv := range v.DataDirs {
+						cp.DataDirs[dk] = dv
+					}
+				}
+				g[k] = &cp
+			}
+		}
+		c.Games = g
+	}
+	c.Quake.Ports = append([]quake.Port(nil), c.Quake.Ports...)
+	return c
+}
+
+// For returns a copy of game's settings without creating anything; use Settings to change them.
+func (c Config) For(game string) Quake { return c.settingsOf(game) }
 
 // settingsOf is Settings without creating anything.
 func (c Config) settingsOf(game string) Quake {

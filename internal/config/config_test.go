@@ -69,3 +69,16 @@ func TestMigrateLegacyDirs(t *testing.T) {
 		t.Fatalf("second run moved %v", moved)
 	}
 }
+
+func TestCloneSharesNoGameSettings(t *testing.T) {
+	var a Config
+	a.Settings(GameQuake2).BaseDir = "/q2"
+	a.Settings(GameBuild).DataDirs = map[string]string{"duke3d": "/d"}
+	b := a.Clone()
+	b.Settings(GameQuake2).BaseDir = "/other"
+	b.Settings(GameBuild).DataDirs["duke3d"] = "/x"
+	b.Settings(GameHalfLife).BaseDir = "/hl"
+	if a.For(GameQuake2).BaseDir != "/q2" || a.For(GameBuild).DataDirs["duke3d"] != "/d" || a.Games[GameHalfLife] != nil {
+		t.Fatalf("clone changed the original: %+v", a.Games)
+	}
+}

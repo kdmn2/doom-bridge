@@ -32,7 +32,7 @@ func (c *Controller) GameMods(game string) []QuakeMod {
 		return nil
 	}
 	cfg := c.Config()
-	return gameMods(st, game, cfg.Settings(game).BaseDir)
+	return gameMods(st, game, cfg.For(game).BaseDir)
 }
 
 func quakeMods(st *state.State, basedir string) []QuakeMod {
@@ -94,7 +94,7 @@ func QuakePlayCommand(cfg config.Config, st *state.State, mod, portID, home stri
 
 // GamePlayCommand is QuakePlayCommand for any gamedir game; couch-quake is Quake's only.
 func GamePlayCommand(cfg config.Config, st *state.State, game, mod, portID, home string, pathDirs []string) (*exec.Cmd, string, error) {
-	gs := cfg.Settings(game)
+	gs := cfg.For(game)
 	spec := quake.SpecFor(game)
 	if spec == nil {
 		return nil, "", fmt.Errorf("%s is not a game installed into a mod folder", game)
@@ -173,7 +173,7 @@ func (c *Controller) ScanGamePorts(game string) ([]string, error) {
 	found := spec.ScanPorts(home, filepath.SplitList(os.Getenv("PATH")), quake.FlatpakRoots(home))
 	cfg := c.Config()
 	var kept []quake.Port
-	for _, p := range cfg.Settings(game).Ports {
+	for _, p := range cfg.For(game).Ports {
 		if p.Problem() == "" && (p.Flatpak == "" || containsFlatpak(found, p.Flatpak)) {
 			kept = append(kept, p)
 		}
@@ -237,7 +237,7 @@ func (c *Controller) QuakeBaseDirs() []string { return c.GameBaseDirs(config.Gam
 func (c *Controller) GameBaseDirs(game string) []string {
 	spec := quake.SpecFor(game)
 	cfg := c.Config()
-	cur := cfg.Settings(game).BaseDir
+	cur := cfg.For(game).BaseDir
 	out := []string{}
 	if cur != "" {
 		out = append(out, cur)

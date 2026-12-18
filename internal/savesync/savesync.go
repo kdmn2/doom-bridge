@@ -134,6 +134,49 @@ func targets(cfg *config.Config, st *state.State, game string) []target {
 			}
 		}
 	}
+	if game == "" || game == config.GameBuild {
+		for _, t := range buildSaveTargets(cfg, fsutil.Home()) {
+			add(t)
+		}
+	}
+	return out
+}
+
+// buildSaveTargets maps the save folders of the configured Build ports (docs/GAMES.md). The
+// ports keep one save folder for every mod, so saves go to the port's engine scope, under
+// "saves/": EDuke32, Rednukem and NBlood/Notblood write saves beside their config, Raze into
+// savegames/<game>/.
+func buildSaveTargets(cfg *config.Config, home string) []target {
+	type loc struct {
+		dirs []string
+		exts []string // nil: the whole folder
+	}
+	locs := map[string]loc{
+		"eduke32":  {[]string{".config/eduke32", ".eduke32"}, []string{".esv"}},
+		"rednukem": {[]string{".config/rednukem", ".rednukem"}, []string{".esv"}},
+		"nblood":   {[]string{".config/nblood", ".nblood"}, []string{".sav"}},
+		"notblood": {[]string{".config/notblood", ".notblood"}, []string{".sav"}},
+		"raze":     {[]string{".config/raze/savegames", ".var/app/org.zdoom.Raze/.config/raze/savegames"}, nil},
+		"voidsw":   {[]string{".voidsw", ".config/voidsw"}, []string{".sav"}},
+	}
+	var out []target
+	seen := map[string]bool{}
+	for _, p := range cfg.For(config.GameBuild).Ports {
+		key := config.Slug(p.Name)
+		l, ok := locs[key]
+		if !ok || seen[key] {
+			continue
+		}
+		seen[key] = true
+		root := filepath.Join(home, l.dirs[0])
+		for _, d := range l.dirs {
+			if fsutil.Exists(filepath.Join(home, d)) {
+				root = filepath.Join(home, d)
+				break
+			}
+		}
+		out = append(out, target{scope: "engine/" + key, root: root, prefix: "saves/", exts: l.exts})
+	}
 	return out
 }
 

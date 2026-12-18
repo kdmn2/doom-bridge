@@ -144,7 +144,7 @@ func (p Port) ProcessName() string {
 	case p.Path != "":
 		n = strings.ToLower(filepath.Base(p.Path))
 	case p.Flatpak != "":
-		for _, sp := range Specs {
+		for _, sp := range []*Spec{&Quake1, &Quake2, &HalfLife, &BuildPorts} {
 			for _, kp := range sp.ports {
 				if kp.Flatpak == p.Flatpak {
 					n = strings.ToLower(kp.Name)

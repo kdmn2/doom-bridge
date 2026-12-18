@@ -193,7 +193,7 @@ func (s *Server) postGame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if config.ParseGame(in.Game) != in.Game || syncer.ForGame(in.Game) == nil {
-		fail(w, 400, errors.New("game must be doom, quake, quake2 or halflife"))
+		fail(w, 400, errors.New("game must be doom, quake, quake2, halflife or build"))
 		return
 	}
 	if s.Ctl.Job().Running {

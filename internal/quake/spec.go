@@ -185,3 +185,20 @@ func (s *Spec) Reserved() []string {
 	}
 	return out
 }
+
+// BuildPorts lists the Build engine ports (package build has the rest of Build's support). Order
+// is the overall preference; each base game has its own order in package build.
+var BuildPorts = Spec{
+	ID: "build", Title: "Build",
+	ports: []knownPort{
+		qport("EDuke32", `eduke32`, "com.eduke32.EDuke32"), // Flatpak ID: guess
+		qport("Raze", `raze`, "org.zdoom.Raze"),
+		qport("NBlood", `nblood`, ""),
+		qport("Notblood", `notblood`, ""),
+		qport("VoidSW", `voidsw`, ""),
+		qport("Rednukem", `rednukem`, ""),
+	},
+}
+
+// SteamLibraries are the steamapps/common folders below home and on SD cards.
+func SteamLibraries(home string) []string { return steamLibraries(home) }

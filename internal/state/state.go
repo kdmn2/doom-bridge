@@ -51,13 +51,15 @@ type State struct {
 	// Quake mode keeps its own choice of collections and its own installs.
 	QuakeSelected []string                `json:"quake_selected_collections,omitempty"`
 	Quake         map[string]QuakePackage `json:"quake_packages,omitempty"` // by packageId, every gamedir game
+	// Build are the Build engine packages downloaded, by packageId.
+	Build map[string]BuildPackage `json:"build_packages,omitempty"`
 	// GameSelected are the other games' choices of collections, by family id.
 	GameSelected map[string][]string `json:"game_selected_collections,omitempty"`
 	path         string
 }
 
 func Load(dir string) (*State, error) {
-	s := &State{Packages: map[string]Package{}, Quake: map[string]QuakePackage{}, path: filepath.Join(dir, "state.json")}
+	s := &State{Packages: map[string]Package{}, Quake: map[string]QuakePackage{}, Build: map[string]BuildPackage{}, path: filepath.Join(dir, "state.json")}
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -73,6 +75,9 @@ func Load(dir string) (*State, error) {
 	}
 	if s.Quake == nil {
 		s.Quake = map[string]QuakePackage{}
+	}
+	if s.Build == nil {
+		s.Build = map[string]BuildPackage{}
 	}
 	return s, nil
 }
@@ -118,4 +123,17 @@ func (s *State) SetSelected(game string, sel []string) {
 		}
 		s.GameSelected[game] = sel
 	}
+}
+
+// BuildPackage is one Build engine package: its release ZIPs in the library, loaded by the ports
+// as group files (nothing is unpacked).
+type BuildPackage struct {
+	Title     string   `json:"title"`
+	ReleaseID string   `json:"release_id"`
+	BaseGame  string   `json:"base_game"` // duke3d, blood, sw, ...
+	Groups    []string `json:"groups"`    // ZIP paths in load order
+	Maps      []string `json:"maps,omitempty"`
+	Con       string   `json:"con,omitempty"`
+	Def       string   `json:"def,omitempty"`
+	Dirs      []string `json:"dirs"` // library folders holding Groups
 }

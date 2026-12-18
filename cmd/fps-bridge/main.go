@@ -35,11 +35,12 @@ func main() {
 	}
 	cfgPath := flag.String("config", config.DefaultPath(), "path of the config file")
 	noOpen := flag.Bool("no-open", false, "with the web command: do not open the browser")
-	game := flag.String("game", "doom", "with sync, saves and play: doom, quake, quake2 or halflife")
+	game := flag.String("game", "doom", "with sync, saves and play: doom, quake, quake2, halflife or build")
+	mapName := flag.String("map", "", "with --game build play: the map inside the package to start")
 	mod := flag.String("mod", "", "with --game <quake|quake2|halflife> play: the installed mod to start (gamedir or package id)")
 	portID := flag.String("port", "", "with --game <quake|quake2|halflife> play: the port to use (name, Flatpak id or program)")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: fps-bridge [flags] [web|sync|saves|play]\n\n  (no command)  open the window (use this in Game Mode)\n  web           serve the same screen as a local web page for a desktop browser\n  sync          headless: sync the collections chosen last time\n  saves         headless: sync saved games and port config with the server\n  saves pull <device>   copy another device's saves here\n  play          headless: sync saves, run couch-doom, sync saves again\n  --game quake sync         sync the Quake collections chosen last time\n  --game quake saves        sync only Quake saves (plain saves syncs both games)\n  --game quake play [--mod <gamedir|package id>] [--port <port>]\n                            sync Quake saves, run the port on the mod (without --mod:\n                            couch-quake if found, else the port), sync saves again\n  --game quake2|halflife sync|saves|play   the same for Quake II and Half-Life\n                            (Half-Life through Steam or Xash3D FWGS)\n\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: fps-bridge [flags] [web|sync|saves|play]\n\n  (no command)  open the window (use this in Game Mode)\n  web           serve the same screen as a local web page for a desktop browser\n  sync          headless: sync the collections chosen last time\n  saves         headless: sync saved games and port config with the server\n  saves pull <device>   copy another device's saves here\n  play          headless: sync saves, run couch-doom, sync saves again\n  --game quake sync         sync the Quake collections chosen last time\n  --game quake saves        sync only Quake saves (plain saves syncs both games)\n  --game quake play [--mod <gamedir|package id>] [--port <port>]\n                            sync Quake saves, run the port on the mod (without --mod:\n                            couch-quake if found, else the port), sync saves again\n  --game quake2|halflife sync|saves|play   the same for Quake II and Half-Life\n                            (Half-Life through Steam or Xash3D FWGS)\n  --game build sync|saves|play [--mod <package>] [--map <map>] [--port <port>]\n                            Duke Nukem 3D, Blood, Shadow Warrior, Redneck Rampage...\n                            (the best port for the package's game: EDuke32, Raze, NBlood...)\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -57,7 +58,7 @@ func main() {
 	}
 	flag.CommandLine.Parse(append([]string{"--"}, words...))
 	if g := *game; config.ParseGame(g) != g || syncer.ForGame(g) == nil {
-		fmt.Fprintf(os.Stderr, "--game must be doom, quake, quake2 or halflife, not %q\n", g)
+		fmt.Fprintf(os.Stderr, "--game must be doom, quake, quake2, halflife or build, not %q\n", g)
 		os.Exit(2)
 	}
 	savesGame := "" // plain "saves" syncs both games' files
@@ -75,6 +76,13 @@ func main() {
 	}
 	if flag.Arg(0) == "saves" {
 		os.Exit(headlessSaves(cfg, flag.Arg(1), flag.Arg(2), savesGame))
+	}
+	if flag.Arg(0) == "play" && *game == config.GameBuild && flag.NArg() <= 2 {
+		m := *mod
+		if m == "" {
+			m = flag.Arg(1)
+		}
+		os.Exit(playBuild(cfg, m, *portID, *mapName))
 	}
 	if flag.Arg(0) == "play" && *game != config.GameDoom && flag.NArg() <= 2 {
 		m := *mod
@@ -202,6 +210,22 @@ func playQuake(cfg *config.Config, game, mod, portID string) int {
 	}
 	fmt.Println("Starting", strings.Join(cmd.Args, " "))
 	return runBetweenSaves(cfg, name, cmd, game)
+}
+
+// playBuild syncs Build saves, runs the best port on a downloaded package, waits, and syncs again.
+func playBuild(cfg *config.Config, mod, portID, mapName string) int {
+	st, err := state.Load(config.DataDir())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "state:", err)
+		return 1
+	}
+	cmd, name, err := ctl.BuildPlayCommand(*cfg, st, mod, portID, mapName, fsutil.Home())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Println("Starting", strings.Join(cmd.Args, " "))
+	return runBetweenSaves(cfg, name, cmd, config.GameBuild)
 }
 
 // play runs couch-doom between two saves syncs. A failed sync (offline, say) never keeps the

@@ -419,3 +419,15 @@ func TestQuake2AndHalfLifeSaveTargets(t *testing.T) {
 		t.Fatal("Quake II and Half-Life packages mapped as Quake")
 	}
 }
+
+func TestBuildSaveTargets(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".config/eduke32"), 0o755)
+	cfg := &config.Config{}
+	cfg.Settings(config.GameBuild).Ports = []quake.Port{{Name: "EDuke32", Path: "/usr/bin/eduke32"}, {Name: "Raze", Flatpak: "org.zdoom.Raze"}}
+	ts := buildSaveTargets(cfg, home)
+	if len(ts) != 2 || ts[0].scope != "engine/eduke32" || ts[0].root != filepath.Join(home, ".config/eduke32") ||
+		ts[0].exts[0] != ".esv" || ts[1].scope != "engine/raze" || ts[1].exts != nil {
+		t.Fatalf("targets = %+v", ts)
+	}
+}

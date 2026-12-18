@@ -67,7 +67,7 @@ func (c *Controller) Config() config.Config {
 func (c *Controller) Update(fn func(*config.Config)) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	next := c.cfg
+	next := c.cfg.Clone()
 	fn(&next)
 	next.ApplyDefaults()
 	if err := next.Save(c.CfgPath); err != nil {
