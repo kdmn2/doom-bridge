@@ -1,0 +1,53 @@
+# doom-bridge
+
+Go companion app (Gio window, local web page and headless commands) for the Steam Deck / Legion Go S.
+It is the **client** in a set of three repos:
+
+| Repo | Path on srubuntu | Role |
+| --- | --- | --- |
+| doom-wad-manager | `~/Projects/doom-wad-manager` | Server: admin UI, read-only launcher API `/api/v1`, writable saves API `/saves/v1` |
+| **doom-bridge** (this) | `~/Projects/doom-bridge` | Client: pulls collections, writes couch-doom presets, unpacks Quake mods, runs ports, syncs saves |
+| quake-mods-server | `~/Projects/quake-mods-site` | **Frozen** (2026-12-18). Replaced by DWM's Quake support plus this bridge. Do not integrate with it |
+
+```
+doom-wad-manager --/api/v1 (read-only, bearer)--> doom-bridge --> couch-doom presets / Quake gamedirs / ports
+                 <--/saves/v1 (read/write, own token)--
+```
+
+## The contract with the server
+
+The server repo owns the interface. Read its docs before changing client code that talks to it:
+
+- `~/Projects/doom-wad-manager/docs/API.md` (+ `openapi.yaml`): routes, manifests, sync, Quake manifests.
+- `~/Projects/doom-wad-manager/docs/SAVES_API.md`: saves API.
+- Server code: `doom-wad-manager/internal/httpapi`, `internal/savesapi`, `internal/manifest`, `internal/quakelayout`.
+
+Client side, in this repo:
+- `internal/dwm`: HTTP client (`client.go` for `/api/v1`, `saves.go` for `/saves/v1`).
+- `internal/syncer`: Doom and Quake sync (`quake.go`, `iwads.go`).
+- `internal/quakeinstall`, `internal/unpack`: unpacking Quake ZIPs into `<base folder>/<gamedir>` (archiveRoot, `installDir: "maps"`, safety checks, install marker).
+- `internal/savesync`: saves sync; `internal/portlaunch`, `internal/couchdoom`, `internal/quake`: finding and running ports and launchers.
+
+If a change needs something the server does not provide yet, change the server and its docs first (same branch name in both repos, e.g. `quake-support`), then the client. Do not invent fields the docs do not define. Unknown `installDir` values must fail, not guess.
+
+## Build and test
+
+```bash
+go vet ./...
+go test ./... -count=1
+scripts/build-linux.sh ./cmd/doom-bridge   # Docker; builds dist/doom-bridge for SteamOS (glibc 2.34+)
+```
+
+Go 1.26. Releases: `scripts/release.sh vX.Y.Z` (needs `gh` and Docker), which publishes the binary and the AppImage that the in-app updater uses. Ask before releasing.
+
+## Test against the real setup
+
+- Server: `http://192.168.64.188:8082` (`doom-wad-manager-lan` container on srubuntu, this machine).
+- Deck: `ssh deck@192.168.64.44`. Binary `~/doom-bridge`, config `~/.config/doom-bridge/config.json` (holds the API token, never print or commit it), state `~/.local/share/doom-bridge/state.json`, couch-doom state at `~/Documents/doom/CouchDoom/state`.
+- The user's engine list contains oddities (a stray `helium` AppImage, an engine named `uzdooom`); never fall back silently when picking an engine or port.
+
+## Safety rules that must hold
+
+- Never write into `id1`, `hipnotic` or `rogue`; never download base game files.
+- Never touch a gamedir that has no `.doom-bridge-install.json` marker.
+- A re-sync keeps the files a game wrote (saves, `config.cfg`, screenshots); saves are never deleted on the server.
