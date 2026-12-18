@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"fmt"
+	"gioui.org/f32"
 	"image"
 	"image/color"
 	"time"
@@ -275,13 +276,19 @@ func (u *ui) tick(gtx layout.Context, on bool) layout.Dimensions {
 	box := image.Rectangle{Max: image.Pt(s, s)}
 	if on {
 		paint.FillShape(gtx.Ops, u.theme.accent, clip.UniformRRect(box, r).Op(gtx.Ops))
-		in := s / 4
-		inner := image.Rectangle{Min: image.Pt(in, in), Max: image.Pt(s-in, s-in)}
-		ir := gtx.Dp(u.dp(2))
-		if u.roundTick {
-			ir = (s - 2*in) / 2
+		if u.roundTick { // radio choice: a dot
+			in := s / 4
+			inner := image.Rectangle{Min: image.Pt(in, in), Max: image.Pt(s-in, s-in)}
+			paint.FillShape(gtx.Ops, u.theme.accentFg, clip.UniformRRect(inner, (s-2*in)/2).Op(gtx.Ops))
+		} else { // tick box: a check mark
+			f := float32(s)
+			var p clip.Path
+			p.Begin(gtx.Ops)
+			p.MoveTo(f32.Pt(f*0.24, f*0.52))
+			p.LineTo(f32.Pt(f*0.43, f*0.71))
+			p.LineTo(f32.Pt(f*0.77, f*0.31))
+			paint.FillShape(gtx.Ops, u.theme.accentFg, clip.Stroke{Path: p.End(), Width: f * 0.13}.Op())
 		}
-		paint.FillShape(gtx.Ops, u.theme.accentFg, clip.UniformRRect(inner, ir).Op(gtx.Ops))
 	} else {
 		paint.FillShape(gtx.Ops, u.theme.muted, clip.Stroke{Path: clip.UniformRRect(box, r).Path(gtx.Ops), Width: float32(gtx.Dp(u.dp(2)))}.Op())
 	}
@@ -303,29 +310,31 @@ func (u *ui) header(gtx layout.Context, busy bool) layout.Dimensions {
 	u.rowZone(zFilter)
 	u.rowZone(zHeader)
 	games := u.filterGames()
-	chips := make([]layout.FlexChild, 0, 2*len(games))
-	for i, g := range games {
-		i, g := i, g
-		b := u.clk("filter:" + g)
-		for b.Clicked(gtx) {
+	for _, g := range games {
+		for b := u.clk("filter:" + g); b.Clicked(gtx); {
 			u.setFilter(g)
 		}
-		chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: u.dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	}
+	// The chips scroll sideways (drag) when the window is too narrow for all of them.
+	u.chipList.Axis = layout.Horizontal
+	chips := func(gtx layout.Context) layout.Dimensions {
+		return u.chipList.Layout(gtx, len(games), func(gtx layout.Context, i int) layout.Dimensions {
+			g := games[i]
+			b := u.clk("filter:" + g)
+			return layout.Inset{Right: u.dp(6), Top: u.dp(4), Bottom: u.dp(4), Left: u.dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.focusable(gtx, zFilter, i, b, nil, func(gtx layout.Context) layout.Dimensions {
 					return u.chip(gtx, b, g, g == u.filter)
 				})
 			})
-		}))
+		})
 	}
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.logo(gtx, 40) }),
 		layout.Rigid(layout.Spacer{Width: u.dp(10)}.Layout),
 		layout.Rigid(u.label("FPS Bridge", u.theme.heading, 24)),
 		layout.Rigid(layout.Spacer{Width: u.dp(20)}.Layout),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx, chips...)
-		}),
+		layout.Flexed(1, chips),
+		layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.zbutton(gtx, zHeader, 0, &u.settings, "Settings", false, !busy)
 		}),
@@ -350,7 +359,7 @@ func (u *ui) chip(gtx layout.Context, b *widget.Clickable, g string, on bool) la
 			bg = lighten(bg)
 		}
 		return u.surface(gtx, bg, 22, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: u.dp(11), Bottom: u.dp(11), Left: u.dp(16), Right: u.dp(16)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: u.dp(11), Bottom: u.dp(11), Left: u.dp(14), Right: u.dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if g == "" {

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/widget"
 
 	"fps-bridge/internal/build"
@@ -72,9 +73,10 @@ func (u *ui) cycleSection(step int) {
 }
 
 func (u *ui) loadGameSets() {
+	u.gameSetsLoaded = true
 	cfg := u.c.Config()
 	for _, g := range config.AllGames {
-		gs := u.gameSets[g]
+		gs := u.gameSet(g)
 		gs.show = cfg.Shown(g)
 		gs.baseDir.SingleLine, gs.args.SingleLine, gs.addPath.SingleLine = true, true, true
 		s := cfg.For(g)
@@ -105,7 +107,7 @@ func (u *ui) saveAll() error {
 	err := u.c.Update(func(c *config.Config) {
 		c.HiddenGames = nil
 		for _, g := range config.AllGames {
-			gs := u.gameSets[g]
+			gs := u.gameSet(g)
 			if !gs.show {
 				c.HiddenGames = append(c.HiddenGames, g)
 			}
@@ -220,6 +222,7 @@ func (u *ui) sectionButton(gtx layout.Context, i int, id, title string) layout.D
 	for b.Clicked(gtx) {
 		u.section = id
 		u.setBody.Position = layout.Position{}
+		gtx.Execute(op.InvalidateCmd{}) // the body was laid out for the old section: draw again
 	}
 	return layout.Inset{Bottom: u.dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return u.focusable(gtx, zSections, i, b, nil, func(gtx layout.Context) layout.Dimensions {
@@ -240,8 +243,12 @@ func (u *ui) sectionButton(gtx layout.Context, i int, id, title string) layout.D
 								}
 								return layout.Inset{Right: u.dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.badge(gtx, id) })
 							}),
-							layout.Flexed(1, u.label(title, u.theme.fg, 17)),
-							layout.Rigid(u.label(u.sectionState(id), u.stateColor(id), 13)),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+									layout.Rigid(u.label(title, u.theme.fg, 17)),
+									layout.Rigid(u.label(u.sectionState(id), u.stateColor(id), 13)),
+								)
+							}),
 						)
 					})
 				})
@@ -268,7 +275,7 @@ func (u *ui) sectionState(id string) string {
 		}
 		return "shared"
 	}
-	gs := u.gameSets[id]
+	gs := u.gameSet(id)
 	if gs == nil || !gs.show {
 		return "hidden"
 	}
@@ -392,7 +399,7 @@ func (u *ui) sectionRows() []setRow {
 }
 
 func (u *ui) showRow(g string) setRow {
-	gs := u.gameSets[g]
+	gs := u.gameSet(g)
 	return u.rowToggle("t:show:"+g, &gs.show, "Show "+config.GameTitle(g)+" in the library", "off: its collections and Play entries are hidden and not synced")
 }
 
@@ -432,7 +439,7 @@ func (u *ui) doomRows(f func(int) *widget.Editor, fl func(int) string) []setRow 
 }
 
 func (u *ui) gameDirRows(g string) []setRow {
-	gs := u.gameSets[g]
+	gs := u.gameSet(g)
 	cfg := u.c.Config()
 	title := config.GameTitle(g)
 	folder := map[string]string{config.GameQuake: "id1/pak0.pak", config.GameQuake2: "baseq2/pak0.pak", config.GameHalfLife: "valve/halflife.wad"}[g]
@@ -482,7 +489,7 @@ func (u *ui) gameDirRows(g string) []setRow {
 
 func (u *ui) buildRows() []setRow {
 	g := config.GameBuild
-	gs := u.gameSets[g]
+	gs := u.gameSet(g)
 	cfg := u.c.Config()
 	rows := []setRow{u.rowLabel("Build engine games", u.theme.heading, 21), u.showRow(g),
 		u.rowLabel("Game data (never downloaded). Found in Steam (also on the SD card), GOG and Heroic folders; type a folder to override.", muted, 14)}
@@ -533,4 +540,17 @@ func scanStatus(title string, added []string, err error) string {
 		return "No new " + title + " ports found."
 	}
 	return "Added: " + strings.Join(added, ", ")
+}
+
+// gameSet returns game's settings being edited, creating them on first use.
+func (u *ui) gameSet(g string) *gameSet {
+	if !u.gameSetsLoaded {
+		u.loadGameSets() // first use: read the saved values, so nothing shows as hidden by mistake
+	}
+	gs := u.gameSets[g]
+	if gs == nil {
+		gs = &gameSet{}
+		u.gameSets[g] = gs
+	}
+	return gs
 }

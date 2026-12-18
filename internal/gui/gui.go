@@ -59,26 +59,28 @@ type ui struct {
 	th    *material.Theme
 	scale float32
 
-	fixedScale bool // FPS_BRIDGE_SCALE is set: do not follow the window size
-	uiPercent  int  // the player's adjustment of the automatic scale
-	screen     screen
-	filter     string // game the library shows, "" = every game
-	theme      theme  // colours, accent from the filter
-	gen        int    // bumped on each reload, so a late answer is dropped
-	nav        navState
-	pads       chan gamepad.Action
-	clicks     map[string]*widget.Clickable // rows made each frame, by key
-	roundTick  bool                         // tick draws a radio dot (inside choiceRow)
-	gameSets   map[string]*gameSet          // per-game settings being edited
-	section    string                       // settings section shown
-	setSecList widget.List
-	setBody    widget.List
+	fixedScale     bool // FPS_BRIDGE_SCALE is set: do not follow the window size
+	uiPercent      int  // the player's adjustment of the automatic scale
+	screen         screen
+	filter         string // game the library shows, "" = every game
+	theme          theme  // colours, accent from the filter
+	gen            int    // bumped on each reload, so a late answer is dropped
+	nav            navState
+	pads           chan gamepad.Action
+	clicks         map[string]*widget.Clickable // rows made each frame, by key
+	roundTick      bool                         // tick draws a radio dot (inside choiceRow)
+	gameSets       map[string]*gameSet          // per-game settings being edited
+	gameSetsLoaded bool
+	section        string // settings section shown
+	setSecList     widget.List
+	setBody        widget.List
 
 	// library
 	lib       []ctl.LibraryCollection
 	checked   map[string]bool
 	play      []ctl.PlayItem
 	playList  widget.List
+	chipList  layout.List
 	delBtn    widget.Clickable
 	colsErr   string
 	loading   bool
@@ -216,7 +218,7 @@ func Run(c *ctl.Controller) {
 		}
 		cfg := c.Config()
 		if cfg.ServerURL == "" || cfg.Token == "" {
-			u.screen = screenSettings
+			u.openSettings()
 		} else {
 			u.reload()
 		}
@@ -640,7 +642,7 @@ func (u *ui) plainButton(gtx layout.Context, b *widget.Clickable, text string, p
 	btn.TextSize = unit.Sp(18 * u.scale)
 	btn.Inset = layout.Inset{Top: u.dp(14), Bottom: u.dp(14), Left: u.dp(20), Right: u.dp(20)}
 	if !primary {
-		btn.Background = u.theme.button
+		btn.Background, btn.Color = u.theme.button, u.theme.fg // light text on the grey buttons
 	}
 	if !enabled {
 		gtx = gtx.Disabled()
@@ -728,6 +730,7 @@ func (u *ui) editorRow(gtx layout.Context, label, hint string, ed *widget.Editor
 		layout.Rigid(u.label(label, muted, 14)),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			e := material.Editor(u.th, ed, hint)
+			e.HintColor = color.NRGBA{R: muted.R, G: muted.G, B: muted.B, A: 0x90} // a hint must not look like a value
 			e.TextSize = unit.Sp(18 * u.scale)
 			return layout.Inset{Top: u.dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return widget.Border{Color: muted, Width: unit.Dp(1), CornerRadius: u.dp(6)}.Layout(gtx,
