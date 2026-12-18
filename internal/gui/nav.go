@@ -292,6 +292,9 @@ func (u *ui) reveal(z, i int) {
 func (u *ui) press() {
 	n := &u.nav
 	n.visible = true
+	if u.c.Job().Running && u.screen == screenMain && !(n.cur.zone == zFooter) {
+		return // only Cancel and friends while a sync runs
+	}
 	for _, e := range n.entries {
 		if e.zone == n.cur.zone && e.index == n.cur.index && e.clk != nil {
 			e.clk.Click()

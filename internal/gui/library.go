@@ -447,7 +447,9 @@ func (u *ui) collectionsPanel(gtx layout.Context, busy bool) layout.Dimensions {
 					col := cols[i]
 					b := u.clk("col:" + col.CollectionID)
 					for b.Clicked(gtx) {
-						u.checked[col.CollectionID] = !u.checked[col.CollectionID]
+						if !busy {
+							u.checked[col.CollectionID] = !u.checked[col.CollectionID]
+						}
 					}
 					n := len(col.PackageIDs)
 					if u.filter != "" {
@@ -511,7 +513,9 @@ func (u *ui) playPanel(gtx layout.Context, busy bool) layout.Dimensions {
 			p := items[i]
 			b := u.clk("play:" + p.Game + ":" + p.ID)
 			for b.Clicked(gtx) {
-				u.playItem(p)
+				if !busy { // A on a focused button arrives even while the list is disabled
+					u.playItem(p)
+				}
 			}
 			sub := p.Sub
 			if !p.Ready && p.Problem != "" {
