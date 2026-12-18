@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Doom Bridge</title>
 <style>
-  :root { --bg:#fff; --fg:#1b1b1f; --mut:#62626b; --line:#d6d6dc; --acc:#b3261e; --acc-fg:#fff; --card:#f5f5f7; --ok:#1c7c3c; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#17171a; --fg:#ececf0; --mut:#9a9aa4; --line:#34343b; --acc:#e0554a; --acc-fg:#17171a; --card:#222227; --ok:#59c47c; } }
+  :root { --bg:#fff; --fg:#1b1b1f; --mut:#62626b; --line:#d6d6dc; --acc:#b3261e; --acc-fg:#fff; --card:#f5f5f7; --ok:#1c7c3c; --err:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#17171a; --fg:#ececf0; --mut:#9a9aa4; --line:#34343b; --acc:#e0554a; --acc-fg:#17171a; --card:#222227; --ok:#59c47c; --err:#ff6b5e; } }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:17px/1.4 system-ui,sans-serif; }
   main { max-width:760px; margin:0 auto; padding:16px; }
@@ -21,13 +21,22 @@
   .bar { height:14px; border-radius:7px; background:var(--card); border:1px solid var(--line); overflow:hidden; }
   .bar > div { height:100%; width:0; background:var(--acc); transition:width .3s; }
   pre { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px; max-height:260px; overflow:auto; white-space:pre-wrap; font-size:.85rem; }
-  .err { color:var(--acc); font-weight:600; } .ok { color:var(--ok); font-weight:600; }
+  .err { color:var(--err); font-weight:600; } .ok { color:var(--ok); font-weight:600; }
   .toolbar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:12px 0; }
   details { margin-top:24px; } summary { min-height:44px; display:flex; align-items:center; cursor:pointer; }
   input[type=text], input[type=password] { width:100%; min-height:44px; font:inherit; padding:0 12px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
   .field { margin-bottom:12px; } .field span { display:block; margin-bottom:4px; }
   .modes { display:flex; gap:6px; margin-bottom:12px; } .modes button[aria-pressed=true] { background:var(--acc); color:var(--acc-fg); border-color:var(--acc); font-weight:600; }
   body:not(.quake) .q, body.quake .d { display:none; }
+  /* Game colours, matching the window: Doom = blood red and hellfire orange on soot,
+     Quake = rust and bronze on dark stone. */
+  body:not(.quake) { --bg:#fbf5f2; --fg:#1f1411; --mut:#6d5149; --line:#e3cec5; --acc:#b0200e; --acc-fg:#fff; --card:#f6ebe6; --head:#8e1a0b; }
+  body.quake { --bg:#f6f3ea; --fg:#1e1b13; --mut:#5f5a47; --line:#d7cfb8; --acc:#86501f; --acc-fg:#fff; --card:#eee8d8; --head:#5a4a1c; }
+  @media (prefers-color-scheme: dark) {
+    body:not(.quake) { --bg:#1a0d0a; --fg:#f6e6dc; --mut:#c49a8c; --line:#47261d; --acc:#c4261a; --acc-fg:#fff; --card:#2a1410; --head:#ff8a2a; }
+    body.quake { --bg:#14130d; --fg:#ebe2c8; --mut:#ada385; --line:#3c3725; --acc:#8a5a24; --acc-fg:#fff4dc; --card:#221f15; --head:#d6ac5c; }
+  }
+  h1, h2 { color:var(--head); }
 </style>
 </head>
 <body>

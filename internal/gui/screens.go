@@ -279,7 +279,7 @@ func (u *ui) doneRow(status string) layout.Widget {
 
 func (u *ui) portsView(gtx layout.Context) layout.Dimensions {
 	rows := []layout.Widget{
-		u.label("Source ports", u.th.Palette.Fg, 26),
+		u.label("Source ports", u.theme.heading, 26),
 		u.label("Only ports that exist on this device and are executable are listed. Tick the ones that should get their own entry under Choose launcher in couch-doom; the launcher files (<download folder>/launchers/<port>.json) of unticked ports are deleted. Arguments, environment and compatibility mode are added to presets launched with that port.", muted, 14),
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -338,7 +338,7 @@ func (u *ui) portsView(gtx layout.Context) layout.Dimensions {
 
 func (u *ui) launchView(gtx layout.Context) layout.Dimensions {
 	rows := []layout.Widget{
-		u.label("Launch settings", u.th.Palette.Fg, 26),
+		u.label("Launch settings", u.theme.heading, 26),
 		u.label(fmt.Sprintf("Applied to the launcher files doom-bridge writes. Empty or unticked means: keep what is already there."), muted, 14),
 		u.editor("Launch prefix (command put in front of the port)", "gamemoderun", &u.lPrefix),
 		u.editor("Extra arguments for every launch", "", &u.lArgs),

@@ -65,6 +65,7 @@ type ui struct {
 	uiPercent  int  // the player's adjustment of the automatic scale
 	screen     screen
 	game       string // config.GameDoom or config.GameQuake
+	theme      theme  // colours of the current game
 	doomBtn    widget.Clickable
 	quakeBtn   widget.Clickable
 	playNav    widget.Clickable
@@ -151,10 +152,7 @@ func Run(c *ctl.Controller) {
 	u.logList.Axis = layout.Vertical
 	u.logList.ScrollToEnd = true // follow new lines until the user scrolls up
 	u.th = material.NewTheme()
-	u.th.Palette = material.Palette{
-		Bg: color.NRGBA{R: 0x17, G: 0x17, B: 0x1a, A: 0xff}, Fg: color.NRGBA{R: 0xec, G: 0xec, B: 0xf0, A: 0xff},
-		ContrastBg: color.NRGBA{R: 0xc2, G: 0x3b, B: 0x30, A: 0xff}, ContrastFg: color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff},
-	}
+	u.applyTheme()
 	u.th.TextSize = unit.Sp(18 * u.scale)
 	mk := func(label, hint string, get func(ctlCfg) string) {
 		f := &field{label: label, hint: hint, get: get}
@@ -664,7 +662,7 @@ func (u *ui) button(gtx layout.Context, b *widget.Clickable, text string, primar
 	btn.TextSize = unit.Sp(18 * u.scale)
 	btn.Inset = layout.Inset{Top: u.dp(14), Bottom: u.dp(14), Left: u.dp(20), Right: u.dp(20)}
 	if !primary {
-		btn.Background = color.NRGBA{R: 0x2e, G: 0x2e, B: 0x35, A: 0xff}
+		btn.Background = u.theme.button
 	}
 	if !enabled {
 		gtx = gtx.Disabled()
@@ -725,7 +723,7 @@ func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.logo(gtx, 40) }),
 				layout.Rigid(layout.Spacer{Width: u.dp(10)}.Layout),
-				layout.Rigid(u.label("Doom Bridge", u.th.Palette.Fg, 26)),
+				layout.Rigid(u.label("Doom Bridge", u.theme.heading, 26)),
 				layout.Rigid(layout.Spacer{Width: u.dp(16)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.modeSwitch(gtx, job.Running) }),
 				layout.Flexed(1, layout.Spacer{}.Layout),
@@ -864,12 +862,12 @@ func (u *ui) list(state *widget.List) material.ListStyle {
 	l := material.List(u.th, state)
 	l.Track.MajorPadding = u.dp(2)
 	l.Track.MinorPadding = u.dp(3)
-	l.Track.Color = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x22}
+	l.Track.Color = u.theme.track
 	l.Indicator.MinorWidth = u.dp(26)
 	l.Indicator.CornerRadius = u.dp(13)
 	l.Indicator.MajorMinLen = u.dp(64)
-	l.Indicator.Color = color.NRGBA{R: 0xec, G: 0xec, B: 0xf0, A: 0xa0}
-	l.Indicator.HoverColor = color.NRGBA{R: 0xec, G: 0xec, B: 0xf0, A: 0xd0}
+	l.Indicator.Color = u.theme.indicator
+	l.Indicator.HoverColor = u.theme.fg
 	return l
 }
 
@@ -933,7 +931,7 @@ func (u *ui) collectionList(gtx layout.Context, busy bool) layout.Dimensions {
 }
 
 func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
-	rows := []layout.Widget{u.label("Settings", u.th.Palette.Fg, 26)}
+	rows := []layout.Widget{u.label("Settings", u.theme.heading, 26)}
 	for i, f := range u.fields {
 		f := f
 		if i == 1 && len(u.engines) > 0 {

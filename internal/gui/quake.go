@@ -47,6 +47,7 @@ func (u *ui) switchGame(game string) {
 		return
 	}
 	u.game = game
+	u.applyTheme()
 	u.msg = ""
 	u.cols, u.checks = nil, map[string]*widget.Bool{}
 	u.reload()
@@ -189,7 +190,7 @@ func (u *ui) quakeSettingsView(gtx layout.Context) layout.Dimensions {
 	q := &u.q
 	cfg := u.c.Config()
 	rows := []layout.Widget{
-		u.label("Quake settings", u.th.Palette.Fg, 26),
+		u.label("Quake settings", u.theme.heading, 26),
 		u.label("Server, token and download folder are shared with Doom mode.", muted, 14),
 		u.editor(u.fields[0].label, u.fields[0].hint, &u.fields[0].editor),
 		func(gtx layout.Context) layout.Dimensions {
@@ -261,7 +262,7 @@ func (u *ui) quakePlayView(gtx layout.Context) layout.Dimensions {
 		portText = "Mods start with " + p.Label() + ". Saves are synced before and after; close the game to come back here."
 	}
 	rows := []layout.Widget{
-		u.label("Play Quake", u.th.Palette.Fg, 26),
+		u.label("Play Quake", u.theme.heading, 26),
 		u.label(portText, muted, 14),
 	}
 	if q.plainTo != "" {
