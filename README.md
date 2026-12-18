@@ -144,7 +144,12 @@ Needs the server's saves API (set `BMM_SAVES_TOKEN_FILE` there; the token is sho
 Put the token and this device's name in Settings, then use **Sync saves** or `fps-bridge saves`.
 
 - Syncs each package's save folder (per source port) and each port's `*.ini` / `*.cfg` config files.
-- Files are stored per device. A change on one side is copied to the other; **nothing is deleted** on
+- **One shared save space** (the default): every device syncs with the server's `shared` space, so
+  the next device you play on picks up your latest saves without a Pull. Tick "Keep this device's
+  saves apart" in Settings to use this device's own space (its device name) instead, as before.
+  Switching spaces never overwrites anything: files that match are adopted, files that differ get
+  a `.conflict-` copy.
+- In the per-device space, files are stored per device. A change on one side is copied to the other; **nothing is deleted** on
   the server, and a file removed here stays on the server and is not downloaded again.
 - If a file changed on both sides, your file is kept and the server's copy is saved beside it as
   `<name>.conflict-<device>-<time>`. Delete that copy to keep your file (it is then uploaded), or

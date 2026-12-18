@@ -109,6 +109,7 @@ type ui struct {
 	openBtn        widget.Clickable
 	sepSaves       widget.Bool
 	autoSaves      widget.Bool
+	deviceSaves    widget.Bool // saves in this device's own space instead of the shared one
 	devHint        string
 	launchBtn      widget.Clickable
 	msg            string
@@ -345,6 +346,7 @@ func (u *ui) loadSettings() {
 	}
 	u.sepSaves.Value = !cfg.SharedSaves
 	u.autoSaves.Value = cfg.AutoSyncSaves
+	u.deviceSaves.Value = cfg.SaveSpace == "device"
 	for _, f := range u.fields {
 		f.editor.SetText(f.get(cc))
 	}
@@ -380,6 +382,10 @@ func (u *ui) saveSettings() error {
 		}
 		c.SharedSaves = !u.sepSaves.Value
 		c.AutoSyncSaves = u.autoSaves.Value
+		c.SaveSpace = ""
+		if u.deviceSaves.Value {
+			c.SaveSpace = "device"
+		}
 		if tok != "" {
 			c.Token = tok
 		}
@@ -958,6 +964,12 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 	rows = append(rows[:at], append([]layout.Widget{scan}, rows[at:]...)...)
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		cb := material.CheckBox(u.th, &u.autoSaves, "Sync saves automatically when FPS Bridge opens (needs the saves token)")
+		cb.TextSize = unit.Sp(16 * u.scale)
+		cb.Size = u.dp(28)
+		return cb.Layout(gtx)
+	})
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		cb := material.CheckBox(u.th, &u.deviceSaves, "Keep this device's saves apart (off: all devices share one save space, so the next device continues where you left off)")
 		cb.TextSize = unit.Sp(16 * u.scale)
 		cb.Size = u.dp(28)
 		return cb.Layout(gtx)

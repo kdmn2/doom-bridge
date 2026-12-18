@@ -61,7 +61,7 @@ func (f *fakeServer) Put(_ context.Context, device, scope, path string, data []b
 func setup(t *testing.T, device string) (Deps, string) {
 	t.Helper()
 	root := t.TempDir()
-	cfg := &config.Config{DeviceID: device, LibraryDir: root, SavesDir: filepath.Join(root, "saves"),
+	cfg := &config.Config{DeviceID: device, SaveSpace: "device", LibraryDir: root, SavesDir: filepath.Join(root, "saves"),
 		Ports: []config.Port{{Name: "UZDoom", ConfigDir: filepath.Join(root, "uzdoom")}}}
 	st := &state.State{Packages: map[string]state.Package{"pkg_1": {}}}
 	return Deps{Cfg: cfg, State: st}, root
@@ -351,5 +351,47 @@ func TestQuakeSavesWithoutPorts(t *testing.T) {
 	write(t, filepath.Join(base, "ad", "s0.sav"), "s")
 	if _, err := Sync(context.Background(), d); err != nil || srv.files["x|package/q1|quake/s0.sav"] == nil {
 		t.Fatalf("%v %v", err, srv.files)
+	}
+}
+
+// In the shared space two devices see each other's saves without a pull, and switching from the
+// per-device space keeps every local file (equal ones are adopted, different ones conflict).
+func TestSharedSpaceAcrossDevices(t *testing.T) {
+	srv := newFake()
+	legion, rootA := setup(t, "legion")
+	legion.API = srv
+	saveA := filepath.Join(rootA, "saves", "pkg_1", "UZDoom", "save01.zds")
+	write(t, saveA, "v1")
+	// The Legion synced to its own space before the shared space existed.
+	if _, err := Sync(context.Background(), legion); err != nil {
+		t.Fatal(err)
+	}
+	legion.Cfg.SaveSpace = "" // now shared (the default)
+	if res, err := Sync(context.Background(), legion); err != nil || res.Uploaded != 1 {
+		t.Fatalf("legion shared sync = %+v %v", res, err)
+	}
+	if _, ok := srv.files["shared|package/pkg_1|uzdoom/save01.zds"]; !ok {
+		t.Fatalf("not uploaded to the shared space: %v", srv.files)
+	}
+
+	zenbook, rootB := setup(t, "zenbook")
+	zenbook.API = srv
+	zenbook.Cfg.SaveSpace = "shared"
+	if res, err := Sync(context.Background(), zenbook); err != nil || res.Downloaded != 1 {
+		t.Fatalf("zenbook first sync = %+v %v", res, err)
+	}
+	saveB := filepath.Join(rootB, "saves", "pkg_1", "UZDoom", "save01.zds")
+	if read(t, saveB) != "v1" {
+		t.Fatal("zenbook did not get the save")
+	}
+	write(t, saveB, "v2")
+	if res, err := Sync(context.Background(), zenbook); err != nil || res.Uploaded != 1 {
+		t.Fatalf("zenbook upload = %+v %v", res, err)
+	}
+	if res, err := Sync(context.Background(), legion); err != nil || res.Downloaded != 1 || read(t, saveA) != "v2" {
+		t.Fatalf("legion pick-up = %+v %v %q", res, err, read(t, saveA))
+	}
+	if legion.State.SavesSpace != "shared" {
+		t.Fatalf("SavesSpace = %q", legion.State.SavesSpace)
 	}
 }

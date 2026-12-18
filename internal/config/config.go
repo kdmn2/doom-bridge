@@ -24,18 +24,21 @@ type Config struct {
 	SavesDir          string `json:"saves_dir"`           // where saves go; may use ~, <package> and <port>; empty = <library>/saves/<package>/<port>
 	SavesToken        string `json:"saves_token"`         // bearer token of the server's saves API; empty = save sync off
 	DeviceID          string `json:"device_id"`           // name of this device on the server (a-z, 0-9, -); empty = host name
-	AutoSyncSaves     bool   `json:"auto_sync_saves"`     // sync saves each time the bridge opens
-	UIPercent         int    `json:"ui_percent"`          // window size adjustment in %, 0 = automatic only
-	SharedSaves       bool   `json:"shared_saves"`        // true: all maps share the engine's save folder
-	IWADDir           string `json:"iwad_dir"`            // folder with the IWADs
-	Ports             []Port `json:"ports"`               // source ports (standalone mode and launcher settings)
-	Launch            Launch `json:"launch"`
-	DefaultIWAD       string `json:"default_iwad"`   // IWAD file name used when a map names none; empty = DOOM2.WAD
-	Engine            string `json:"engine"`         // engine name or id for new presets; empty = automatic
-	Listen            string `json:"listen"`         // local UI address
-	Section           string `json:"preset_section"` // separator title that owns bridge presets
-	Game              string `json:"game"`           // mode shown last: "doom" (default) or "quake"
-	Quake             Quake  `json:"quake"`          // Quake mode's own settings
+	// SaveSpace is where saves sync: "" or "shared" = one space all devices share (the
+	// server device "shared"), "device" = this device's own space (DeviceID), as before.
+	SaveSpace     string `json:"save_space,omitempty"`
+	AutoSyncSaves bool   `json:"auto_sync_saves"` // sync saves each time the bridge opens
+	UIPercent     int    `json:"ui_percent"`      // window size adjustment in %, 0 = automatic only
+	SharedSaves   bool   `json:"shared_saves"`    // true: all maps share the engine's save folder
+	IWADDir       string `json:"iwad_dir"`        // folder with the IWADs
+	Ports         []Port `json:"ports"`           // source ports (standalone mode and launcher settings)
+	Launch        Launch `json:"launch"`
+	DefaultIWAD   string `json:"default_iwad"`   // IWAD file name used when a map names none; empty = DOOM2.WAD
+	Engine        string `json:"engine"`         // engine name or id for new presets; empty = automatic
+	Listen        string `json:"listen"`         // local UI address
+	Section       string `json:"preset_section"` // separator title that owns bridge presets
+	Game          string `json:"game"`           // mode shown last: "doom" (default) or "quake"
+	Quake         Quake  `json:"quake"`          // Quake mode's own settings
 }
 
 // Quake holds Quake mode's settings, kept apart from Doom's.
@@ -331,4 +334,16 @@ func Slug(name string) string {
 		out = strings.Trim(out[:40], "-")
 	}
 	return out
+}
+
+// SharedSaveSpace is the saves API device every device syncs with in shared mode.
+const SharedSaveSpace = "shared"
+
+// SaveSpaceID is the saves API device id saves sync with: "shared" unless the per-device space
+// was chosen.
+func (c Config) SaveSpaceID() string {
+	if c.SaveSpace == "device" {
+		return c.DeviceID
+	}
+	return SharedSaveSpace
 }

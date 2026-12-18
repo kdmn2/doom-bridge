@@ -50,6 +50,24 @@ type Result struct {
 	Warnings                                   []string
 }
 
+// space is the saves API device this device syncs with (config.SaveSpaceID).
+func (d Deps) space() string { return d.Cfg.SaveSpaceID() }
+
+// adoptSpace makes the remembered sync bases belong to the current save space. Bases recorded
+// against another space (switching between the shared and the per-device space) say nothing
+// about this one and are dropped, so every file is compared afresh: equal files are adopted,
+// different ones become conflict copies, nothing is overwritten.
+func (d Deps) adoptSpace() {
+	owner := d.State.SavesSpace
+	if owner == "" {
+		owner = d.Cfg.DeviceID
+	}
+	if owner != d.space() || d.State.Saves == nil {
+		d.State.Saves = map[string]state.SaveBase{}
+	}
+	d.State.SavesSpace = d.space()
+}
+
 func (d Deps) logf(format string, a ...any) {
 	if d.Log != nil {
 		d.Log(fmt.Sprintf(format, a...))
@@ -336,15 +354,13 @@ func conflictName(abs, device string) string {
 // Sync reconciles this device's files with the server.
 func Sync(ctx context.Context, d Deps) (*Result, error) {
 	res := &Result{}
-	if d.State.Saves == nil {
-		d.State.Saves = map[string]state.SaveBase{}
-	}
+	d.adoptSpace()
 	ts := targets(d.Cfg, d.State, d.Game)
 	if len(ts) == 0 {
 		d.logf("No save folders to sync yet (sync some maps and add a source port first)")
 		return res, nil
 	}
-	remoteItems, err := d.API.List(ctx, d.Cfg.DeviceID)
+	remoteItems, err := d.API.List(ctx, d.space())
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +410,7 @@ func Sync(ctx context.Context, d Deps) (*Result, error) {
 				warn("%s: %v", path, err)
 				return
 			}
-			v, err := d.API.Put(ctx, d.Cfg.DeviceID, scope, path, data, l.mod, ifVersion)
+			v, err := d.API.Put(ctx, d.space(), scope, path, data, l.mod, ifVersion)
 			switch {
 			case errors.Is(err, bmm.ErrPrecondition):
 				warn("%s changed on the server while syncing; it will be checked next time", path)
@@ -410,7 +426,7 @@ func Sync(ctx context.Context, d Deps) (*Result, error) {
 			}
 		}
 		download := func() {
-			data, err := d.API.Get(ctx, d.Cfg.DeviceID, scope, path)
+			data, err := d.API.Get(ctx, d.space(), scope, path)
 			if err != nil {
 				warn("%s: download failed: %v", path, err)
 				return
@@ -455,12 +471,12 @@ func Sync(ctx context.Context, d Deps) (*Result, error) {
 				upload(r.Version) // the conflict copy was removed: keep the local file
 				continue
 			}
-			data, err := d.API.Get(ctx, d.Cfg.DeviceID, scope, path)
+			data, err := d.API.Get(ctx, d.space(), scope, path)
 			if err != nil || hashBytes(data) != r.SHA256 {
 				warn("%s: conflict could not be saved: %v", path, err)
 				continue
 			}
-			cf := conflictName(l.abs, d.Cfg.DeviceID)
+			cf := conflictName(l.abs, d.space())
 			if err := writeLocal(cf, data, time.Time{}); err != nil {
 				warn("%s: %v", path, err)
 				continue
@@ -480,19 +496,17 @@ func Sync(ctx context.Context, d Deps) (*Result, error) {
 // uploads the pulled files under this device's name.
 func Pull(ctx context.Context, d Deps, from string) (*Result, error) {
 	res := &Result{}
-	if from == "" || from == d.Cfg.DeviceID {
+	if from == "" || from == d.space() {
 		return nil, errors.New("pick a different device to pull from")
 	}
-	if d.State.Saves == nil {
-		d.State.Saves = map[string]state.SaveBase{}
-	}
+	d.adoptSpace()
 	ts := targets(d.Cfg, d.State, d.Game)
 	items, err := d.API.List(ctx, from)
 	if err != nil {
 		return nil, err
 	}
 	own := map[string]bmm.SaveItem{}
-	if mine, err := d.API.List(ctx, d.Cfg.DeviceID); err == nil {
+	if mine, err := d.API.List(ctx, d.space()); err == nil {
 		for _, it := range mine {
 			own[baseKey(it.Scope, it.Path)] = it
 		}
@@ -557,7 +571,11 @@ func Check(ctx context.Context, d Deps) (Pending, error) {
 	if len(ts) == 0 {
 		return p, nil
 	}
-	remoteItems, err := d.API.List(ctx, d.Cfg.DeviceID)
+	bases := d.State.Saves
+	if owner := d.State.SavesSpace; owner != d.space() && !(owner == "" && d.Cfg.DeviceID == d.space()) {
+		bases = nil // recorded against another save space; Sync will start afresh
+	}
+	remoteItems, err := d.API.List(ctx, d.space())
 	if err != nil {
 		return p, err
 	}
@@ -588,7 +606,7 @@ func Check(ctx context.Context, d Deps) (Pending, error) {
 		}
 		l, hasL := local[k]
 		r, hasR := remote[k]
-		b, hasB := d.State.Saves[k]
+		b, hasB := bases[k]
 		switch {
 		case !hasR && hasL:
 			p.ToUpload++

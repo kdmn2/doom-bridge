@@ -39,10 +39,13 @@ type QuakePackage struct {
 }
 
 type State struct {
-	Saves    map[string]SaveBase `json:"saves,omitempty"` // by "scope|path"
-	Selected []string            `json:"selected_collections"`
-	Groups   []string            `json:"groups,omitempty"` // separator titles fps-bridge owns in options.json
-	Packages map[string]Package  `json:"packages"`         // by packageId
+	Saves map[string]SaveBase `json:"saves,omitempty"` // by "scope|path"
+	// SavesSpace is the saves API device Saves belong to; "" = the device's own id (state
+	// written before the shared space existed).
+	SavesSpace string             `json:"saves_space,omitempty"`
+	Selected   []string           `json:"selected_collections"`
+	Groups     []string           `json:"groups,omitempty"` // separator titles fps-bridge owns in options.json
+	Packages   map[string]Package `json:"packages"`         // by packageId
 	// Quake mode keeps its own choice of collections and its own installs.
 	QuakeSelected []string                `json:"quake_selected_collections,omitempty"`
 	Quake         map[string]QuakePackage `json:"quake_packages,omitempty"` // by packageId
