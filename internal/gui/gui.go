@@ -25,10 +25,10 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"fps-bridge/internal/bmm"
 	"fps-bridge/internal/config"
 	"fps-bridge/internal/couchdoom"
 	"fps-bridge/internal/ctl"
+	"fps-bridge/internal/gamepad"
 	"fps-bridge/internal/runner"
 	"fps-bridge/internal/savesync"
 	"fps-bridge/internal/standalone"
@@ -42,8 +42,6 @@ const (
 	screenSettings
 	screenPorts
 	screenLaunch
-	screenQuakeSettings
-	screenQuakePlay
 )
 
 type field struct {
@@ -64,17 +62,24 @@ type ui struct {
 	fixedScale bool // FPS_BRIDGE_SCALE is set: do not follow the window size
 	uiPercent  int  // the player's adjustment of the automatic scale
 	screen     screen
-	game       string // config.GameDoom or config.GameQuake
-	theme      theme  // colours of the current game
-	doomBtn    widget.Clickable
-	quakeBtn   widget.Clickable
-	playNav    widget.Clickable
-	q          quakeUI
-	gen        int // bumped on each reload, so a late answer for the other mode is dropped
+	filter     string // game the library shows, "" = every game
+	theme      theme  // colours, accent from the filter
+	gen        int    // bumped on each reload, so a late answer is dropped
+	nav        navState
+	pads       chan gamepad.Action
+	clicks     map[string]*widget.Clickable // rows made each frame, by key
+	roundTick  bool                         // tick draws a radio dot (inside choiceRow)
+	gameSets   map[string]*gameSet          // per-game settings being edited
+	section    string                       // settings section shown
+	setSecList widget.List
+	setBody    widget.List
 
-	// collections
-	cols      []bmm.Collection
-	checks    map[string]*widget.Bool
+	// library
+	lib       []ctl.LibraryCollection
+	checked   map[string]bool
+	play      []ctl.PlayItem
+	playList  widget.List
+	delBtn    widget.Clickable
 	colsErr   string
 	loading   bool
 	colList   widget.List
@@ -139,13 +144,19 @@ type ui struct {
 
 // Run opens the window and blocks until it is closed.
 func Run(c *ctl.Controller) {
-	u := &ui{c: c, checks: map[string]*widget.Bool{}, scale: 1.25}
+	u := &ui{c: c, checked: map[string]bool{}, clicks: map[string]*widget.Clickable{}, scale: 1.25,
+		pads: make(chan gamepad.Action, 32), gameSets: map[string]*gameSet{}, section: "server"}
 	if v, err := strconv.ParseFloat(scaleEnv(), 32); err == nil && v > 0.3 && v < 5 {
 		u.scale, u.fixedScale = float32(v), true
 	}
 	u.uiPercent = c.Config().UIPercent
-	u.game = config.ParseGame(c.Config().Game)
+	if g := config.ParseGame(c.Config().Game); g != config.GameDoom && c.Config().Shown(g) {
+		u.filter = g // the filter shown last (Doom was the old default mode: start on All)
+	}
 	u.colList.Axis = layout.Vertical
+	u.playList.Axis = layout.Vertical
+	u.setSecList.Axis = layout.Vertical
+	u.setBody.Axis = layout.Vertical
 	u.setList.Axis = layout.Vertical
 	u.portList.Axis = layout.Vertical
 	u.launchList.Axis = layout.Vertical
@@ -182,6 +193,17 @@ func Run(c *ctl.Controller) {
 		u.w = new(app.Window)
 		u.w.Option(app.Title("FPS Bridge"), app.Size(unit.Dp(1280), unit.Dp(800)))
 		c.OnChange = func() { u.w.Invalidate() }
+		raw := make(chan gamepad.Action, 32)
+		go gamepad.Watch(raw)
+		go func() {
+			for a := range raw {
+				select {
+				case u.pads <- a:
+				default:
+				}
+				u.w.Invalidate()
+			}
+		}()
 		u.checkUpdate()
 		if cfg0 := c.Config(); cfg0.AutoSyncSaves && cfg0.ServerURL != "" && cfg0.SavesToken != "" {
 			if err := c.StartSaves(""); err != nil {
@@ -272,7 +294,8 @@ func (u *ui) savesBanner(gtx layout.Context, running bool) layout.Dimensions {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, u.label(msg, green, 16)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.button(gtx, &u.savesBannerBtn, "Sync saves", true, !running)
+				u.rowZone(zBanner)
+				return u.zbutton(gtx, zBanner, 2, &u.savesBannerBtn, "Sync saves", true, !running)
 			}),
 		)
 	})
@@ -315,11 +338,12 @@ func (u *ui) updateBanner(gtx layout.Context, running bool) layout.Dimensions {
 				}
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.button(gtx, &u.updBtn, "Update", true, !running)
+						u.rowZone(zBanner)
+						return u.zbutton(gtx, zBanner, 0, &u.updBtn, "Update", true, !running)
 					}),
 					layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.button(gtx, &u.laterBtn, "Later", false, true)
+						return u.zbutton(gtx, zBanner, 1, &u.laterBtn, "Later", false, true)
 					}),
 				)
 			}),
@@ -456,61 +480,8 @@ func (u *ui) detectEngines() {
 	u.engChoice.Value = strings.TrimSpace(u.fields[1].editor.Text())
 }
 
-func (u *ui) reload() {
-	u.gen++
-	gen := u.gen
-	u.loading, u.colsErr = true, ""
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		cols, err := u.c.Collections(ctx)
-		sel := map[string]bool{}
-		for _, id := range u.c.Selected() {
-			sel[id] = true
-		}
-		// Applied on the UI goroutine's next frame via the shared fields; guarded by Invalidate order.
-		u.apply(gen, cols, err, sel)
-	}()
-}
-
-func (u *ui) apply(gen int, cols []bmm.Collection, err error, sel map[string]bool) {
-	pending <- func() {
-		if gen != u.gen {
-			return // the mode changed meanwhile; a newer reload is on its way
-		}
-		u.loading = false
-		if err != nil {
-			u.colsErr = err.Error()
-			return
-		}
-		u.cols = cols
-		old := u.checks
-		u.checks = map[string]*widget.Bool{}
-		for _, col := range cols {
-			b := &widget.Bool{}
-			if o, ok := old[col.CollectionID]; ok {
-				b.Value = o.Value
-			} else {
-				b.Value = sel[col.CollectionID]
-			}
-			u.checks[col.CollectionID] = b
-		}
-	}
-	u.w.Invalidate()
-}
-
 // pending carries state changes made by background goroutines to the UI goroutine.
 var pending = make(chan func(), 16)
-
-func (u *ui) selected() []string {
-	var ids []string
-	for _, col := range u.cols {
-		if b := u.checks[col.CollectionID]; b != nil && b.Value {
-			ids = append(ids, col.CollectionID)
-		}
-	}
-	return ids
-}
 
 func (u *ui) loop() error {
 	var ops op.Ops
@@ -539,6 +510,8 @@ func (u *ui) loop() error {
 			gtx := app.NewContext(&ops, e)
 			paint.Fill(gtx.Ops, u.th.Palette.Bg)
 			u.rescale(e.Size, e.Metric.PxPerDp)
+			u.actions(gtx) // uses last frame's controls
+			u.nav.beginFrame()
 			u.handle(gtx)
 			layout.UniformInset(u.dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				switch u.screen {
@@ -548,13 +521,10 @@ func (u *ui) loop() error {
 					return u.portsView(gtx)
 				case screenLaunch:
 					return u.launchView(gtx)
-				case screenQuakeSettings:
-					return u.quakeSettingsView(gtx)
-				case screenQuakePlay:
-					return u.quakePlayView(gtx)
 				}
 				return u.mainView(gtx)
 			})
+			u.watchPointer(gtx)
 			e.Frame(gtx.Ops)
 		}
 	}
@@ -562,19 +532,14 @@ func (u *ui) loop() error {
 
 func (u *ui) handle(gtx layout.Context) {
 	u.handleScreens(gtx)
-	u.handleQuake(gtx)
 	for u.settings.Clicked(gtx) {
-		u.loadSettings()
-		u.setStatus = ""
-		u.screen = screenSettings
-		if u.quake() {
-			u.loadQuakeSettings()
-			u.screen = screenQuakeSettings
-		}
+		u.openSettings()
 	}
 	for u.backBtn.Clicked(gtx) {
-		u.screen = screenMain
-		u.reload()
+		u.closeSettings()
+	}
+	for u.delBtn.Clicked(gtx) {
+		u.delFiles.Value = !u.delFiles.Value
 	}
 	for u.saveBtn.Clicked(gtx) {
 		if err := u.saveSettings(); err != nil {
@@ -613,24 +578,20 @@ func (u *ui) handle(gtx layout.Context) {
 		u.upd, u.updErr = nil, ""
 	}
 	for u.allBtn.Clicked(gtx) {
-		for _, b := range u.checks {
-			b.Value = true
+		for _, col := range u.visibleCols() {
+			u.checked[col.CollectionID] = true
 		}
 	}
 	for u.noneBtn.Clicked(gtx) {
-		for _, b := range u.checks {
-			b.Value = false
+		for _, col := range u.visibleCols() {
+			u.checked[col.CollectionID] = false
 		}
 	}
 	for u.reloadBtn.Clicked(gtx) {
 		u.reload()
 	}
 	for u.syncBtn.Clicked(gtx) {
-		if err := u.c.Start(u.selected(), u.delFiles.Value); err != nil {
-			u.msg = err.Error()
-		} else {
-			u.msg = ""
-		}
+		u.startSync()
 	}
 	for u.savesBannerBtn.Clicked(gtx) {
 		u.savesBtn.Click()
@@ -653,8 +614,10 @@ func (u *ui) handle(gtx layout.Context) {
 			u.msg = "Type the name of the device to pull from (see the server's Saves page)."
 		} else if err := u.c.StartSaves(from); err != nil {
 			u.msg = err.Error()
+			u.setStatus = err.Error()
 		} else {
 			u.msg = ""
+			u.setStatus = "Pulling saves from " + from + "; the main screen shows the progress."
 			u.savesPend, u.savesRecheck = nil, true
 		}
 	}
@@ -663,7 +626,16 @@ func (u *ui) handle(gtx layout.Context) {
 	}
 }
 
+// button is a button that the controller reaches in layout order (screens without zones).
 func (u *ui) button(gtx layout.Context, b *widget.Clickable, text string, primary, enabled bool) layout.Dimensions {
+	u.nav.auto++
+	return u.focusable(gtx, autoZone+u.nav.auto, 0, b, nil, func(gtx layout.Context) layout.Dimensions {
+		return u.plainButton(gtx, b, text, primary, enabled)
+	})
+}
+
+// plainButton draws a button.
+func (u *ui) plainButton(gtx layout.Context, b *widget.Clickable, text string, primary, enabled bool) layout.Dimensions {
 	btn := material.Button(u.th, b, text)
 	btn.TextSize = unit.Sp(18 * u.scale)
 	btn.Inset = layout.Inset{Top: u.dp(14), Bottom: u.dp(14), Left: u.dp(20), Right: u.dp(20)}
@@ -685,9 +657,10 @@ func (u *ui) label(text string, c color.NRGBA, size float32) layout.Widget {
 }
 
 var (
-	muted = color.NRGBA{R: 0x9a, G: 0x9a, B: 0xa4, A: 0xff}
-	red   = color.NRGBA{R: 0xff, G: 0x6b, B: 0x5e, A: 0xff}
-	green = color.NRGBA{R: 0x59, G: 0xc4, B: 0x7c, A: 0xff}
+	muted  = color.NRGBA{R: 0x9a, G: 0x9a, B: 0xa4, A: 0xff}
+	red    = color.NRGBA{R: 0xff, G: 0x6b, B: 0x5e, A: 0xff}
+	green  = color.NRGBA{R: 0x8f, G: 0xd1, B: 0x8a, A: 0xff}
+	orange = color.NRGBA{R: 0xf0, G: 0xb3, B: 0x6a, A: 0xff}
 )
 
 func fmtBytes(n int64) string {
@@ -721,147 +694,6 @@ func (u *ui) logo(gtx layout.Context, dp float32) layout.Dimensions {
 	return widget.Image{Src: iconOp, Fit: widget.Contain, Position: layout.Center}.Layout(gtx)
 }
 
-func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
-	job := u.c.Job()
-	gap := layout.Spacer{Height: u.dp(10)}.Layout
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.logo(gtx, 40) }),
-				layout.Rigid(layout.Spacer{Width: u.dp(10)}.Layout),
-				layout.Rigid(u.label("FPS Bridge", u.theme.heading, 26)),
-				layout.Rigid(layout.Spacer{Width: u.dp(16)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.modeSwitch(gtx, job.Running) }),
-				layout.Flexed(1, layout.Spacer{}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.button(gtx, &u.settings, "Settings", false, !job.Running)
-				}),
-				layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if u.quake() {
-						return layout.Inset{Right: u.dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return u.button(gtx, &u.playNav, "Play…", false, !job.Running)
-						})
-					}
-					if p := u.c.Config().CouchDoomPath; p == "" || !fileExists(p) {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Right: u.dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.button(gtx, &u.openBtn, "Open couch-doom", false, !job.Running)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.button(gtx, &u.exitBtn, "Exit", false, !job.Running)
-				}))
-		}),
-		layout.Rigid(gap),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.updateBanner(gtx, job.Running) }),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.savesBanner(gtx, job.Running) }),
-		layout.Rigid(u.label("Pick the collections to keep on this device, then press Download / Sync.", muted, 15)),
-		layout.Rigid(gap),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.collectionList(gtx, job.Running) }),
-		layout.Rigid(gap),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.button(gtx, &u.allBtn, "Select all", false, !job.Running)
-				}),
-				layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.button(gtx, &u.noneBtn, "None", false, !job.Running)
-				}),
-				layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.button(gtx, &u.reloadBtn, "Reload", false, !job.Running)
-				}),
-			)
-		}),
-		layout.Rigid(gap),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			text := "Also delete downloaded files of maps no longer selected"
-			if u.quake() {
-				text = "Also remove mods no longer selected (their saves are kept)"
-			}
-			cb := material.CheckBox(u.th, &u.delFiles, text)
-			cb.TextSize = unit.Sp(15 * u.scale)
-			cb.Size = u.dp(28)
-			return cb.Layout(gtx)
-		}),
-		layout.Rigid(gap),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.button(gtx, &u.syncBtn, "Download / Sync", true, !job.Running)
-				}),
-				layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if !job.Running {
-						return layout.Dimensions{}
-					}
-					return u.button(gtx, &u.cancelBtn, "Cancel", false, true)
-				}),
-				layout.Rigid(layout.Spacer{Width: u.dp(14)}.Layout),
-				layout.Flexed(1, u.statusLine(job)),
-			)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if u.c.Config().SavesToken == "" {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Top: u.dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.button(gtx, &u.savesBtn, "Sync saves", false, !job.Running)
-					}),
-					layout.Rigid(layout.Spacer{Width: u.dp(14)}.Layout),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return u.editorRow(gtx, "Pull saves from another device (its name):", "", &u.pullFrom)
-					}),
-					layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.button(gtx, &u.pullBtn, "Pull", false, !job.Running)
-					}),
-				)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if u.devHint == "" || u.c.Config().SavesToken == "" {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Top: u.dp(6)}.Layout(gtx, u.label(u.devHint, muted, 13))
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !job.Running && !job.Finished || job.Total == 0 {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Top: u.dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return material.ProgressBar(u.th, float32(job.Done)/float32(job.Total)).Layout(gtx)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.logView(gtx, job) }),
-	)
-}
-
-func (u *ui) statusLine(job ctl.Job) layout.Widget {
-	switch {
-	case u.msg != "":
-		return u.label(u.msg, red, 15)
-	case job.Running && job.Total > 0:
-		return u.label(fmt.Sprintf("%s of %s", fmtBytes(job.Done), fmtBytes(job.Total)), muted, 16)
-	case job.Running:
-		return u.label("Working…", muted, 16)
-	case job.Error != "":
-		return u.label(job.Error, red, 15)
-	case job.Finished:
-		hint := "In couch-doom use Refresh list."
-		if u.quake() {
-			hint = "Mods are in " + u.c.Config().Quake.BaseDir + "; press Play…"
-		}
-		return u.label(fmt.Sprintf("Done: %d synced, %d skipped. %s", job.Synced, job.Skipped, hint), green, 16)
-	}
-	return func(layout.Context) layout.Dimensions { return layout.Dimensions{} }
-}
-
 // list returns a list style with a wide, high-contrast scrollbar that is easy
 // to grab with a finger.
 func (u *ui) list(state *widget.List) material.ListStyle {
@@ -889,181 +721,6 @@ func (u *ui) logView(gtx layout.Context, job ctl.Job) layout.Dimensions {
 			return u.label(lines[i], muted, 13)(gtx)
 		})
 	})
-}
-
-func (u *ui) collectionList(gtx layout.Context, busy bool) layout.Dimensions {
-	switch {
-	case u.loading:
-		return u.label("Loading collections…", muted, 16)(gtx)
-	case u.colsErr != "":
-		return u.label(u.colsErr, red, 16)(gtx)
-	case len(u.cols) == 0:
-		if u.quake() {
-			return u.label("No collections with Quake mods on the server yet.", muted, 16)(gtx)
-		}
-		return u.label("No collections on the server yet.", muted, 16)(gtx)
-	}
-	if busy {
-		gtx = gtx.Disabled()
-	}
-	return u.list(&u.colList).Layout(gtx, len(u.cols), func(gtx layout.Context, i int) layout.Dimensions {
-		col := u.cols[i]
-		b := u.checks[col.CollectionID]
-		plural := "s"
-		if len(col.PackageIDs) == 1 {
-			plural = ""
-		}
-		return layout.Inset{Bottom: u.dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			noun := "map"
-			if u.quake() {
-				noun = "mod"
-			}
-			cb := material.CheckBox(u.th, b, fmt.Sprintf("%s  ·  %d %s%s", col.Name, len(col.PackageIDs), noun, plural))
-			cb.TextSize = unit.Sp(19 * u.scale)
-			cb.Size = u.dp(34)
-			return layout.Inset{Top: u.dp(4), Bottom: u.dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				if col.Description == "" {
-					return cb.Layout(gtx)
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(cb.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: u.dp(44)}.Layout(gtx, u.label(col.Description, muted, 14))
-					}),
-				)
-			})
-		})
-	})
-}
-
-func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
-	rows := []layout.Widget{u.label("Settings", u.theme.heading, 26)}
-	for i, f := range u.fields {
-		f := f
-		if i == 1 && len(u.engines) > 0 {
-			rows = append(rows, u.engineChooser)
-			continue
-		}
-		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			return u.editorRow(gtx, f.label, f.hint, &f.editor)
-		})
-	}
-	// Beta: insert the scan button right after the engine row.
-	at := 3 // title, server URL, engine row
-	if at > len(rows) {
-		at = len(rows)
-	}
-	scan := func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.button(gtx, &u.findBtn, "Find source ports on this device", false, true)
-			}),
-			layout.Rigid(u.label("Adds ports found in ~/Apps, ~/Games, ~/Documents, ~/.local/bin and PATH, and drops listed ports that are gone or not executable.", muted, 13)),
-		)
-	}
-	rows = append(rows[:at], append([]layout.Widget{scan}, rows[at:]...)...)
-	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		cb := material.CheckBox(u.th, &u.autoSaves, "Sync saves automatically when FPS Bridge opens (needs the saves token)")
-		cb.TextSize = unit.Sp(16 * u.scale)
-		cb.Size = u.dp(28)
-		return cb.Layout(gtx)
-	})
-	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		cb := material.CheckBox(u.th, &u.deviceSaves, "Keep this device's saves apart (off: all devices share one save space, so the next device continues where you left off)")
-		cb.TextSize = unit.Sp(16 * u.scale)
-		cb.Size = u.dp(28)
-		return cb.Layout(gtx)
-	})
-	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		cb := material.CheckBox(u.th, &u.sepSaves, "Keep each map's saved games in its own folder (applies at the next sync)")
-		cb.TextSize = unit.Sp(16 * u.scale)
-		cb.Size = u.dp(28)
-		return cb.Layout(gtx)
-	})
-	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.button(gtx, &u.launchBtn, "Create launcher entries now", false, true)
-			}),
-			layout.Rigid(u.label("Writes <download folder>/launchers/<port>.json and lists them under Choose launcher in couch-doom, so you pick the source port there.", muted, 13)),
-		)
-	})
-	rows = append(rows, u.card(u.stack(
-		u.label("Presets are written to <download folder>/launchers/doom-bridge.json, next to one file per source port; couch-doom lists them under Choose launcher. Ports come from the Source ports screen.", muted, 13),
-		func(gtx layout.Context) layout.Dimensions {
-			return u.button(gtx, &u.importBtn, "One-time import of ports, IWAD folder and presets from DoomRunnerPlus", false, true)
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.button(gtx, &u.portsNav, "Source ports…", false, true)
-				}),
-				layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.button(gtx, &u.launchNav, "Launch settings…", false, true)
-				}),
-			)
-		},
-	)))
-	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		label := "API token"
-		if u.tokenSet {
-			label += " (saved; leave blank to keep)"
-		}
-		return u.editorRow(gtx, label, "", &u.token)
-	})
-	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		label := "Saves token (from the server's API page; enables save sync)"
-		if u.savesSet {
-			label += " (saved; leave blank to keep)"
-		}
-		return u.editorRow(gtx, label, "", &u.savesTok)
-	})
-	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.button(gtx, &u.saveBtn, "Save", true, true) }),
-			layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.button(gtx, &u.backBtn, "Back", false, true) }),
-			layout.Rigid(layout.Spacer{Width: u.dp(14)}.Layout),
-			layout.Flexed(1, u.label(u.setStatus, muted, 15)),
-		)
-	})
-	return u.list(&u.setList).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-		return layout.Inset{Bottom: u.dp(12)}.Layout(gtx, rows[i])
-	})
-}
-
-// engineChooser lists the source ports found in DoomRunnerPlus as radio buttons.
-func (u *ui) engineChooser(gtx layout.Context) layout.Dimensions {
-	radio := func(key, text string) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			r := material.RadioButton(u.th, &u.engChoice, key, text)
-			r.TextSize = unit.Sp(17 * u.scale)
-			r.Size = u.dp(28)
-			return layout.Inset{Top: u.dp(4), Bottom: u.dp(4)}.Layout(gtx, r.Layout)
-		})
-	}
-	auto := "Automatic"
-	if u.engAuto != "" {
-		auto += " (" + u.engAuto + ")"
-	}
-	children := []layout.FlexChild{
-		layout.Rigid(u.label("Engine for new presets (source ports found in DoomRunnerPlus)", muted, 14)),
-		radio("", auto),
-	}
-	known := false
-	for _, e := range u.engines {
-		label := e.Name
-		if e.Family != "" {
-			label += "  ·  " + e.Family
-		}
-		children = append(children, radio(e.Name, label))
-		known = known || e.Name == u.engChoice.Value
-	}
-	if v := u.engChoice.Value; v != "" && !known {
-		children = append(children, radio(v, v+"  (not available on this device)"))
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 func (u *ui) editorRow(gtx layout.Context, label, hint string, ed *widget.Editor) layout.Dimensions {

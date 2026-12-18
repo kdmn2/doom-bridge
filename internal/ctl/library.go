@@ -1,0 +1,342 @@
+package ctl
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"fps-bridge/internal/bmm"
+	"fps-bridge/internal/build"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/couchdoom"
+	"fps-bridge/internal/fsutil"
+	"fps-bridge/internal/state"
+	"fps-bridge/internal/syncer"
+)
+
+// LibraryCollection is a server collection as the library shows it: its downloadable packages of
+// the games in the library, and how many of them belong to each game.
+type LibraryCollection struct {
+	bmm.Collection
+	Games map[string]int // game -> packages
+}
+
+// GameList returns the collection's games in display order.
+func (l LibraryCollection) GameList() []string {
+	var out []string
+	for _, g := range config.AllGames {
+		if l.Games[g] > 0 {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// Library lists the server's collections across every game in the library.
+func (c *Controller) Library(ctx context.Context) ([]LibraryCollection, error) {
+	cfg := c.Config()
+	if cfg.ServerURL == "" || cfg.Token == "" {
+		return nil, errors.New("set the server URL and token in Settings first")
+	}
+	cl := bmm.New(cfg.ServerURL, cfg.Token)
+	cols, err := cl.Collections(ctx)
+	if err != nil {
+		return nil, err
+	}
+	released, err := cl.ReleasedPackageIDs(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	return libraryCollections(cols, released, cfg.ShownGames()), nil
+}
+
+// libraryCollections keeps each collection's released packages of the shown games. Collections
+// with none are dropped, unless they are empty on the server too and Doom is shown (as before).
+func libraryCollections(cols []bmm.Collection, released map[string]string, shown []string) []LibraryCollection {
+	isShown := map[string]bool{}
+	for _, g := range shown {
+		isShown[g] = true
+	}
+	var out []LibraryCollection
+	for _, col := range cols {
+		lc := LibraryCollection{Collection: col, Games: map[string]int{}}
+		lc.PackageIDs = nil
+		for _, id := range col.PackageIDs {
+			if f, ok := released[id]; ok && isShown[f] {
+				lc.PackageIDs = append(lc.PackageIDs, id)
+				lc.Games[f]++
+			}
+		}
+		if len(lc.PackageIDs) == 0 && !(len(col.PackageIDs) == 0 && isShown[config.GameDoom]) {
+			continue
+		}
+		out = append(out, lc)
+	}
+	return out
+}
+
+// SelectedAll returns the collections chosen for any game.
+func (c *Controller) SelectedAll() []string {
+	st, err := state.Load(config.DataDir())
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, g := range config.AllGames {
+		for _, id := range st.SelectedFor(g) {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
+// gamePlan is one game's part of a library sync.
+type gamePlan struct {
+	game     string
+	selected []string
+}
+
+// planGames splits a library selection by game. only limits it to one game ("" = every shown
+// game). A game is synced when some chosen collection holds its packages, or when it had a choice
+// before (so unticking its last collection removes its packages).
+func planGames(selected []string, cols []LibraryCollection, prev func(string) []string, shown []string, only string) []gamePlan {
+	isSel := map[string]bool{}
+	for _, id := range selected {
+		isSel[id] = true
+	}
+	var out []gamePlan
+	for _, g := range shown {
+		if only != "" && g != only {
+			continue
+		}
+		var sel []string
+		for _, col := range cols {
+			if isSel[col.CollectionID] && (col.Games[g] > 0 || g == config.GameDoom && len(col.PackageIDs) == 0) {
+				sel = append(sel, col.CollectionID)
+			}
+		}
+		if len(sel) == 0 && len(prev(g)) == 0 {
+			continue
+		}
+		if sel == nil {
+			sel = []string{}
+		}
+		out = append(out, gamePlan{g, sel})
+	}
+	return out
+}
+
+// StartLibrary syncs a library selection in the background: each game in turn (only = one game,
+// "" = every shown game), each with the chosen collections holding its packages. A game that
+// fails (no base folder set, say) is reported and the others still run.
+func (c *Controller) StartLibrary(selected []string, cols []LibraryCollection, only string, deleteFiles bool) error {
+	c.mu.Lock()
+	if c.job.Running {
+		c.mu.Unlock()
+		return errors.New("a sync is already running")
+	}
+	st, err := state.Load(config.DataDir())
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	cfg := c.cfg.Clone()
+	plans := planGames(selected, cols, st.SelectedFor, cfg.ShownGames(), only)
+	if len(plans) == 0 {
+		c.mu.Unlock()
+		return errors.New("tick at least one collection first")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.cancel = cancel
+	c.job = Job{Running: true}
+	c.mu.Unlock()
+	c.changed()
+
+	go func() {
+		defer cancel()
+		var errs []string
+		synced, skipped := 0, 0
+		for _, pl := range plans {
+			if ctx.Err() != nil {
+				break
+			}
+			title := config.GameTitle(pl.game)
+			c.mutate(func(j *Job) { j.Log = append(j.Log, "— "+title+" —"); j.Done, j.Total = 0, 0 })
+			deps := syncer.Deps{
+				Cfg: &cfg, Client: bmm.New(cfg.ServerURL, cfg.Token), State: st, DeleteFiles: deleteFiles,
+				LocateCouchDoom: func() (string, string) {
+					return couchdoom.Locate(fsutil.Home(), filepath.SplitList(os.Getenv("PATH")))
+				},
+				Log:      func(m string) { c.mutate(func(j *Job) { j.Log = append(j.Log, m) }) },
+				Progress: func(n int64) { c.mutate(func(j *Job) { j.Done += n }) },
+				Total:    func(n int64) { c.mutate(func(j *Job) { j.Total = n }) },
+			}
+			res, err := syncer.ForGame(pl.game)(ctx, deps, pl.selected)
+			if res != nil {
+				synced, skipped = synced+res.Synced, skipped+res.Skipped
+			}
+			if err != nil {
+				errs = append(errs, title+": "+err.Error())
+				c.mutate(func(j *Job) { j.Log = append(j.Log, title+": "+err.Error()) })
+			}
+		}
+		c.mutate(func(j *Job) {
+			j.Running, j.Finished = false, true
+			j.Synced, j.Skipped = synced, skipped
+			if ctx.Err() != nil {
+				errs = append(errs, "cancelled")
+			}
+			j.Error = strings.Join(errs, "; ")
+		})
+	}()
+	return nil
+}
+
+// PlayItem is one thing the Play list can start.
+type PlayItem struct {
+	Game    string // family
+	ID      string // package id; "" = the game's own launcher (couch-doom, couch-quake, plain Quake)
+	Title   string
+	Sub     string // base game, port, map
+	Ready   bool   // false: Problem says why it cannot start
+	Problem string
+}
+
+// PlayItems lists what can be started across the shown games, by title within each game.
+func (c *Controller) PlayItems() []PlayItem {
+	cfg := c.Config()
+	st, err := state.Load(config.DataDir())
+	if err != nil {
+		return nil
+	}
+	home := fsutil.Home()
+	var out []PlayItem
+	for _, g := range cfg.ShownGames() {
+		var items []PlayItem
+		switch g {
+		case config.GameDoom:
+			if p := cfg.CouchDoomPath; p != "" && fsutil.Exists(p) {
+				items = append(items, PlayItem{Game: g, Title: "couch-doom", Sub: "Doom · every synced map, with its preset", Ready: true})
+			}
+		case config.GameQuake, config.GameQuake2, config.GameHalfLife:
+			title := config.GameTitle(g)
+			portName, portErr := "", error(nil)
+			if p, err := cfg.PortByID(g, ""); err == nil {
+				portName = p.Label()
+			} else {
+				portErr = err
+			}
+			if g == config.GameQuake {
+				if label, err := GamePlayCommandLabel(cfg, st, g, home); err == nil {
+					t := "Quake"
+					if label == "couch-quake" {
+						t = "couch-quake"
+					}
+					items = append(items, PlayItem{Game: g, Title: t, Sub: "Quake · " + label, Ready: true})
+				}
+			}
+			for _, m := range gameMods(st, g, cfg.For(g).BaseDir) {
+				sub := title + " · " + m.Gamedir
+				if m.StartMap != "" {
+					sub += " · starts at " + m.StartMap
+				}
+				it := PlayItem{Game: g, ID: m.PackageID, Title: m.Title, Ready: portErr == nil}
+				if portName != "" {
+					sub += " · " + portName
+				}
+				if portErr != nil {
+					it.Problem = portErr.Error()
+				}
+				it.Sub = sub
+				items = append(items, it)
+			}
+		case config.GameBuild:
+			for _, m := range buildMods(st) {
+				bg := build.GameBySlug(m.BaseGame)
+				it := PlayItem{Game: g, ID: m.PackageID, Title: m.Title, Sub: m.BaseGame}
+				if bg != nil {
+					it.Sub = bg.Title
+					if p, err := BuildPort(cfg, bg, ""); err == nil {
+						it.Sub += " · " + p.Name
+						it.Ready = true
+					} else {
+						it.Problem = err.Error()
+					}
+				}
+				if n := len(m.Maps); n > 1 {
+					it.Sub += fmt.Sprintf(" · %d maps", n)
+				}
+				items = append(items, it)
+			}
+		}
+		sort.SliceStable(items, func(i, j int) bool {
+			if (items[i].ID == "") != (items[j].ID == "") {
+				return items[i].ID == "" // the game's own launcher first
+			}
+			return strings.ToLower(items[i].Title) < strings.ToLower(items[j].Title)
+		})
+		out = append(out, items...)
+	}
+	return out
+}
+
+// GamePlayCommandLabel is what "play --game <game>" without a mod would start, or an error.
+func GamePlayCommandLabel(cfg config.Config, st *state.State, game, home string) (string, error) {
+	_, label, err := GamePlayCommand(cfg, st, game, "", "", home, filepath.SplitList(os.Getenv("PATH")))
+	return label, err
+}
+
+// StartPlay starts a Play entry as a separate process and returns at once (the web page's Play):
+// couch-doom itself, or "fps-bridge play --game <game> [--mod <id>]", which syncs saves around
+// the game. The window uses its own hand-over instead, to stay in Game Mode's focus.
+func (c *Controller) StartPlay(game, id string) error {
+	var item *PlayItem
+	for _, p := range c.PlayItems() {
+		if p.Game == game && p.ID == id {
+			p := p
+			item = &p
+		}
+	}
+	if item == nil {
+		return fmt.Errorf("nothing to play named %q for %s", id, config.GameTitle(game))
+	}
+	if !item.Ready {
+		return fmt.Errorf("cannot start %s: %s", item.Title, item.Problem)
+	}
+	var cmd *exec.Cmd
+	if game == config.GameDoom && id == "" {
+		p, err := couchdoom.Program(c.Config().CouchDoomPath)
+		if err != nil {
+			return err
+		}
+		cmd = exec.Command(p)
+		cmd.Dir = filepath.Dir(p)
+	} else {
+		self := os.Getenv("APPIMAGE")
+		if self == "" {
+			var err error
+			if self, err = os.Executable(); err != nil {
+				return err
+			}
+		}
+		args := []string{"--config", c.CfgPath, "play", "--game", game}
+		if id != "" {
+			args = append(args, "--mod", id)
+		}
+		cmd = exec.Command(self, args...)
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
+}

@@ -41,20 +41,57 @@ token. Then open **Source ports** and press Scan.
 Settings live in `~/.config/fps-bridge/config.json` (mode 0600, holds the token); sync
 state in `~/.local/share/fps-bridge/state.json`.
 
-## Quake
+## The window: one library for every game
 
-The same server also holds Quake mods (packages whose `family` is `quake`). The **Doom / Quake** switch at
-the top of the window (and of the web page) decides which collections and packages are listed, which
-settings screen opens, and what **Download / Sync** does. The last mode is remembered. Headless commands
-take `--game doom|quake`; the default is Doom, so existing scripts keep working:
+The window (and `fps-bridge web`) shows one library across Doom, Quake, Quake II, Half-Life and the Build
+games. The row of chips at the top filters it to one game and lends that game its colour; **All** shows
+everything. Every collection and Play entry carries a game badge (D, Q, Q2, HL, B).
+
+- **Collections**: tick the ones to keep on this device. A collection may hold packages of several games;
+  each game gets the collections that hold its packages.
+- **Play**: couch-doom, couch-quake (or plain Quake), and every installed Quake / Quake II / Half-Life mod
+  and Build package. Each entry says which port starts it, or why it cannot start. Play syncs saves before
+  and after and reopens the window when the game closes.
+- **Sync all games** (or **Sync <game>** while filtered) runs each game's sync in turn; a game that cannot sync
+  (no game folder set, say) is reported and the others still run.
+
+**Settings** has General sections (Server and tokens, Saves) and one section per game: show or hide the game
+(hidden games are left out of the library and of syncs), its game folder (found folders are offered;
+type one to override), its ports (in order of preference, with a scan), and extra arguments. Build has a data
+folder per base game instead (found ones are shown; type one to override) and lists each game's port order.
+
+**Controller, touch, mouse and keyboard** all work. Touch targets are whole rows and big buttons. With a
+controller (read from `/dev/input/js*`; in Game Mode the Steam Input virtual pad is used and the physical one
+ignored) or the keyboard:
+
+| Controller | Keyboard | Does |
+| --- | --- | --- |
+| D-pad, left stick | arrow keys | move the focus (shown as a ring; it hides at the next tap) |
+| A | Return, Space | press the focused control |
+| B | Escape | back |
+| LB / RB | Page Up / Page Down | previous / next game filter (settings: previous / next section) |
+| X | | sync |
+| Start | | settings |
+
+Text fields take the Steam keyboard (Steam + X in Game Mode).
+
+## Headless commands per game
+
+Headless commands take `--game doom|quake|quake2|halflife|build`; the default is Doom, so existing scripts
+keep working:
 
 ```bash
 ./fps-bridge sync --game quake                  # re-sync the Quake collections chosen last time
-./fps-bridge saves --game quake                 # sync only Quake saves (plain "saves" syncs both games)
+./fps-bridge saves --game quake                 # sync only Quake saves (plain "saves" syncs every game)
 ./fps-bridge play --game quake --mod ad         # sync Quake saves, run the port on gamedir "ad", wait, sync again
-./fps-bridge play --game quake --mod ad --port vkquake   # the same with another configured port
-./fps-bridge play --game quake                  # couch-quake if found, else the port with no mod
+./fps-bridge play --game quake2 --mod zaero     # Quake II (Yamagi Quake II, Q2PRO, KMQuake2)
+./fps-bridge play --game halflife --mod they    # Half-Life (Steam, or Xash3D FWGS)
+./fps-bridge play --game build --mod <package> [--map <map>]   # Build: the best port for the package's game
 ```
+
+## Quake
+
+The same server also holds Quake mods (packages whose `family` is `quake`).
 
 `--mod` takes an installed mod's gamedir, package id or title; `--port` a configured Quake port's name,
 label, Flatpak ID or program. Flags may come before or after the command. `play` needs no server: the
@@ -64,9 +101,8 @@ where couch-doom is (`~/Apps`, `~/Applications`, `~/Games`, `~/Documents`, `~/Do
 `--game` (or with `--game doom`) still runs couch-doom as before. For a Steam shortcut, use the launch option
 `play --game quake --mod <gamedir>`.
 
-**Settings (Quake mode)** keep their own values: the Quake **base folder** (the folder holding
-`id1/pak0.pak`), the **source port** Play uses, and extra arguments. Server, token and download folder are
-shared with Doom mode.
+**Settings → Quake** keeps its own values: the Quake **game folder** (the folder holding
+`id1/pak0.pak`), the **source port** Play uses, and extra arguments.
 
 - Base folders are looked for in `~/.ironwail`, `~/.quakespasm`, `~/.vkquake`, `~/.local/share/vkQuake`,
   the ports' Flatpak data folders (`~/.var/app/<id>/...`), Steam (`steamapps/common/Quake` and its
@@ -80,7 +116,7 @@ shared with Doom mode.
 
 **What a Quake sync does**
 
-1. Lists the chosen collections' Quake packages (Doom packages in the same collection are left to Doom mode,
+1. Lists the chosen collections' Quake packages (other games' packages in the same collection are left to their own sync,
    and vice versa) and reads each latest release's manifest.
 2. Finds the base game the release names (`quake`, `hipnotic` or `rogue`) by the SHA-256 of
    `<base folder>/*/pak0.pak`; without trusted hashes the slug's folder (`quake` → `id1`) only needs a
@@ -102,9 +138,8 @@ Unticking a collection keeps its mods installed unless "also remove mods no long
 the installed files and the downloads go, while saves and configs stay in the folder. No couch-doom presets are
 written for Quake: couch-quake (and any port's mod menu) lists the gamedirs of the base folder.
 
-**Play…** (Quake mode) lists the installed mods, plus **Open couch-quake** (or plain Quake when couch-quake is
-not found). Each button runs the same flow as `play --game quake`, then reopens the window, like **Open
-couch-doom** does. A mod starts with `-basedir <base folder> -game <gamedir>`, plus `-hipnotic` / `-rogue` for
+The **Play** list shows the installed mods, plus couch-quake (or plain Quake when couch-quake is
+not found). Each entry runs the same flow as `play --game quake`, then reopens the window. A mod starts with `-basedir <base folder> -game <gamedir>`, plus `-hipnotic` / `-rogue` for
 mission-pack mods, the extra arguments, and `+map <startMap>` when the release names one.
 
 **Saves**: saves sync also covers Quake, per installed package and port, like Doom's per package and port:
@@ -233,6 +268,12 @@ screens get proportionally larger controls. Adjust with "Interface size in %" in
 resolution in Steam to "Native", otherwise Steam upscales a 1280x800 picture.
 
 ## Not yet verified
+
+- The new window (one library, game filter, per-game settings, controller navigation) was type-checked but
+  not run: the development machine cannot build the X11 window. Controller input in Game Mode (Steam Input's
+  virtual pad on `/dev/input/js*`) is untested.
+- Quake II, Half-Life and Build are tested only against a fake server; Raze's `-gamegrp`, the EDuke32 and
+  Xash3D Flatpak IDs and the Build save folders are educated guesses.
 
 - Quake support is tested only against a fake server: the server side (package `family`, manifest `quake` and
   `archiveRoot`) was not deployed when it was written. Ironwail's per-user save folder (`~/.ironwail/<gamedir>`)

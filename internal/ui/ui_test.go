@@ -38,3 +38,24 @@ func TestGuard(t *testing.T) {
 		t.Fatalf("non-json: %d", c)
 	}
 }
+
+func TestConfigPerGameKeys(t *testing.T) {
+	dir := t.TempDir()
+	c := ctl.New(dir+"/config.json", &config.Config{})
+	h := (&Server{Ctl: c}).Handler()
+	body := `{"quake2.basedir":" /games/q2 ","build.data.duke3d":"/games/duke","build.data.nope":"/x","build.port":"Raze","hidden_games":"halflife,bogus","doom.basedir":"/ignored"}`
+	r := httptest.NewRequest("POST", "http://127.0.0.1:1/api/config", strings.NewReader(body))
+	r.Host = "127.0.0.1:1"
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	cfg := c.Config()
+	b := cfg.For(config.GameBuild)
+	if cfg.For(config.GameQuake2).BaseDir != "/games/q2" || b.DataDirs["duke3d"] != "/games/duke" || len(b.DataDirs) != 1 ||
+		b.Port != "Raze" || cfg.Shown(config.GameHalfLife) || len(cfg.HiddenGames) != 1 {
+		t.Fatalf("config = %+v %+v", cfg, b)
+	}
+}

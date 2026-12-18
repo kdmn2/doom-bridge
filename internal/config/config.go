@@ -41,6 +41,29 @@ type Config struct {
 	Quake         Quake  `json:"quake"`          // Quake mode's own settings
 	// Games holds the settings of the other games (quake2, halflife, build), by family id.
 	Games map[string]*Quake `json:"games,omitempty"`
+	// HiddenGames are games left out of the library (not owned, not wanted): not shown, not synced.
+	HiddenGames []string `json:"hidden_games,omitempty"`
+}
+
+// Shown reports whether game is in the library (see HiddenGames).
+func (c Config) Shown(game string) bool {
+	for _, h := range c.HiddenGames {
+		if h == game {
+			return false
+		}
+	}
+	return true
+}
+
+// ShownGames lists the games in the library, in display order.
+func (c Config) ShownGames() []string {
+	var out []string
+	for _, g := range AllGames {
+		if c.Shown(g) {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // Quake holds one game's settings, kept apart from Doom's: Quake's (Config.Quake) and those of
@@ -129,6 +152,7 @@ func (c Config) Clone() Config {
 		c.Games = g
 	}
 	c.Quake.Ports = append([]quake.Port(nil), c.Quake.Ports...)
+	c.HiddenGames = append([]string(nil), c.HiddenGames...)
 	return c
 }
 

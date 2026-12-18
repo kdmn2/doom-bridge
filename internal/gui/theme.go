@@ -6,38 +6,64 @@ import (
 	"fps-bridge/internal/config"
 )
 
-// theme is the window's colour set for one game. Doom: blood red and
-// hellfire orange on soot. Quake: rust and bronze on dark stone.
+// theme is the window's colour set: one shared dark look for every game. The game filter lends
+// its game's colour to the accent (primary buttons, focus ring), and each game has a badge colour.
 type theme struct {
-	bg, fg, accent, accentFg, button, muted, heading, track, indicator color.NRGBA
+	bg, fg, panel, row, accent, accentFg, button, muted, heading, track, indicator, focus color.NRGBA
 }
 
 func rgb(r, g, b uint8) color.NRGBA { return color.NRGBA{R: r, G: g, B: b, A: 0xff} }
 
-var (
-	doomTheme = theme{
-		bg: rgb(0x1a, 0x0d, 0x0a), fg: rgb(0xf6, 0xe6, 0xdc), accent: rgb(0xb8, 0x22, 0x1a), accentFg: rgb(0xff, 0xff, 0xff),
-		button: rgb(0x3b, 0x1a, 0x13), muted: rgb(0xc4, 0x9a, 0x8c), heading: rgb(0xff, 0x8a, 0x2a),
-		track: color.NRGBA{R: 0xff, G: 0x8a, B: 0x2a, A: 0x22}, indicator: color.NRGBA{R: 0xff, G: 0xb0, B: 0x80, A: 0xa0},
-	}
-	quakeTheme = theme{
-		bg: rgb(0x14, 0x13, 0x0d), fg: rgb(0xeb, 0xe2, 0xc8), accent: rgb(0x8a, 0x5a, 0x24), accentFg: rgb(0xff, 0xf4, 0xdc),
-		button: rgb(0x2f, 0x2a, 0x1b), muted: rgb(0xad, 0xa3, 0x85), heading: rgb(0xd6, 0xac, 0x5c),
-		track: color.NRGBA{R: 0xd6, G: 0xac, B: 0x5c, A: 0x22}, indicator: color.NRGBA{R: 0xe0, G: 0xcc, B: 0x9a, A: 0xa0},
-	}
-)
-
-func themeFor(game string) theme {
-	if game == config.GameQuake {
-		return quakeTheme
-	}
-	return doomTheme
+var baseTheme = theme{
+	bg: rgb(0x17, 0x18, 0x1c), fg: rgb(0xe8, 0xe6, 0xe1), panel: rgb(0x1d, 0x1f, 0x25), row: rgb(0x24, 0x26, 0x2d),
+	accent: rgb(0x8a, 0xb4, 0xff), accentFg: rgb(0x0e, 0x14, 0x20), button: rgb(0x2f, 0x32, 0x3b),
+	muted: rgb(0xa9, 0xa5, 0x9c), heading: rgb(0xf2, 0xf0, 0xea),
+	track: color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x18}, indicator: color.NRGBA{R: 0xc8, G: 0xcc, B: 0xd6, A: 0xa0},
+	focus: rgb(0xff, 0xff, 0xff),
 }
 
-// applyTheme switches the colours to the current game. Called on the UI
-// goroutine only (start-up and the mode switch).
+// gameColor is a game's badge colour; dark text reads on all of them.
+func gameColor(g string) color.NRGBA {
+	switch g {
+	case config.GameDoom:
+		return rgb(0xe0, 0x5a, 0x4f)
+	case config.GameQuake:
+		return rgb(0xc0, 0x8a, 0x52)
+	case config.GameQuake2:
+		return rgb(0x7f, 0xae, 0x74)
+	case config.GameHalfLife:
+		return rgb(0xf0, 0x8a, 0x2c)
+	case config.GameBuild:
+		return rgb(0xe8, 0xc2, 0x1a)
+	}
+	return baseTheme.accent
+}
+
+// gameBadge is a game's short code on its badge.
+func gameBadge(g string) string {
+	switch g {
+	case config.GameDoom:
+		return "D"
+	case config.GameQuake:
+		return "Q"
+	case config.GameQuake2:
+		return "Q2"
+	case config.GameHalfLife:
+		return "HL"
+	case config.GameBuild:
+		return "B"
+	}
+	return "?"
+}
+
+var badgeText = rgb(0x12, 0x12, 0x12)
+
+// applyTheme sets the colours for the current filter ("" = every game). UI goroutine only.
 func (u *ui) applyTheme() {
-	t := themeFor(u.game)
+	t := baseTheme
+	if u.filter != "" {
+		t.accent, t.accentFg = gameColor(u.filter), badgeText
+	}
 	u.theme = t
 	u.th.Palette.Bg, u.th.Palette.Fg = t.bg, t.fg
 	u.th.Palette.ContrastBg, u.th.Palette.ContrastFg = t.accent, t.accentFg

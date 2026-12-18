@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 
+	"fps-bridge/internal/build"
 	"fps-bridge/internal/config"
 	"fps-bridge/internal/ctl"
 	"fps-bridge/internal/syncer"
@@ -37,6 +38,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/cancel", s.postCancel)
 	mux.HandleFunc("POST /api/game", s.postGame)
 	mux.HandleFunc("POST /api/quake/scan", s.postQuakeScan)
+	mux.HandleFunc("GET /api/library", s.getLibrary)
+	mux.HandleFunc("POST /api/library/sync", s.postLibrarySync)
+	mux.HandleFunc("GET /api/play", s.getPlay)
+	mux.HandleFunc("POST /api/play", s.postPlay)
+	mux.HandleFunc("POST /api/scan", s.postScan)
 	return guard(mux)
 }
 
@@ -84,23 +90,180 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 		"config": map[string]any{
 			"server_url":          cfg.ServerURL,
 			"token_set":           cfg.Token != "",
+			"saves_token_set":     cfg.SavesToken != "",
+			"device_id":           cfg.DeviceID,
 			"engine":              cfg.Engine,
 			"default_iwad":        cfg.DefaultIWAD,
 			"library_dir":         cfg.LibraryDir,
 			"options_path":        cfg.OptionsPath,
 			"couchdoom_state_dir": cfg.CouchDoomStateDir,
+			"iwad_dir":            cfg.IWADDir,
+			"auto_sync_saves":     cfg.AutoSyncSaves,
+			"device_saves":        cfg.SaveSpace == "device",
 			"quake_basedir":       cfg.Quake.BaseDir,
 			"quake_port":          cfg.Quake.Port,
 			"quake_args":          cfg.Quake.Args,
 		},
-		"game": config.ParseGame(cfg.Game),
+		"game":  config.ParseGame(cfg.Game),
+		"games": s.games(cfg),
 		"quake": map[string]any{
 			"basedirs": s.Ctl.QuakeBaseDirs(),
 			"ports":    quakePorts(cfg),
 		},
-		"selected": s.Ctl.Selected(),
-		"job":      s.Ctl.Job(),
+		"selected":     s.Ctl.Selected(),
+		"selected_all": s.Ctl.SelectedAll(),
+		"job":          s.Ctl.Job(),
 	})
+}
+
+// games describes every game for the page: its settings and what was found on this device.
+func (s *Server) games(cfg config.Config) []map[string]any {
+	var out []map[string]any
+	for _, g := range config.AllGames {
+		gs := cfg.For(g)
+		ports := []map[string]any{}
+		src := gs.Ports
+		if g == config.GameDoom {
+			src = nil
+			for _, p := range cfg.Ports {
+				ports = append(ports, map[string]any{"label": p.Name, "problem": ""})
+			}
+		}
+		for _, p := range src {
+			ports = append(ports, map[string]any{"label": p.Label(), "problem": p.Problem()})
+		}
+		m := map[string]any{
+			"id": g, "title": config.GameTitle(g), "shown": cfg.Shown(g),
+			"basedir": gs.BaseDir, "port": gs.Port, "args": gs.Args, "ports": ports,
+		}
+		switch g {
+		case config.GameQuake, config.GameQuake2, config.GameHalfLife:
+			m["basedirs"] = s.Ctl.GameBaseDirs(g)
+		case config.GameBuild:
+			var data []map[string]any
+			found := s.Ctl.BuildDataDirs()
+			for _, bg := range build.Games {
+				f := ""
+				if d := found[bg.Slug]; len(d) > 0 {
+					f = d[0]
+				}
+				data = append(data, map[string]any{"slug": bg.Slug, "title": bg.Title, "file": bg.File,
+					"dir": gs.DataDirs[bg.Slug], "found": f, "ports": bg.Ports})
+			}
+			m["data"] = data
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func (s *Server) getLibrary(w http.ResponseWriter, r *http.Request) {
+	lib, err := s.Ctl.Library(r.Context())
+	if err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	type item struct {
+		ID          string         `json:"id"`
+		Name        string         `json:"name"`
+		Description string         `json:"description"`
+		Count       int            `json:"count"`
+		Games       map[string]int `json:"games"`
+	}
+	out := make([]item, 0, len(lib))
+	for _, c := range lib {
+		out = append(out, item{c.CollectionID, c.Name, c.Description, len(c.PackageIDs), c.Games})
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) postLibrarySync(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Selected    []string `json:"selected"`
+		Only        string   `json:"only"`
+		DeleteFiles bool     `json:"delete_files"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if in.Only != "" && config.ParseGame(in.Only) != in.Only {
+		fail(w, 400, errors.New("unknown game"))
+		return
+	}
+	lib, err := s.Ctl.Library(r.Context())
+	if err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	if err := s.Ctl.StartLibrary(in.Selected, lib, in.Only, in.DeleteFiles); err != nil {
+		fail(w, http.StatusConflict, err)
+		return
+	}
+	writeJSON(w, 202, map[string]bool{"started": true})
+}
+
+func (s *Server) getPlay(w http.ResponseWriter, r *http.Request) {
+	items := s.Ctl.PlayItems()
+	if items == nil {
+		items = []ctl.PlayItem{}
+	}
+	type item struct {
+		Game    string `json:"game"`
+		ID      string `json:"id"`
+		Title   string `json:"title"`
+		Sub     string `json:"sub"`
+		Ready   bool   `json:"ready"`
+		Problem string `json:"problem,omitempty"`
+	}
+	out := make([]item, 0, len(items))
+	for _, p := range items {
+		out = append(out, item{p.Game, p.ID, p.Title, p.Sub, p.Ready, p.Problem})
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) postPlay(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Game, ID string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if s.Ctl.Job().Running {
+		fail(w, http.StatusConflict, errors.New("a sync is running"))
+		return
+	}
+	if err := s.Ctl.StartPlay(in.Game, in.ID); err != nil {
+		fail(w, http.StatusConflict, err)
+		return
+	}
+	writeJSON(w, 202, map[string]bool{"started": true})
+}
+
+func (s *Server) postScan(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Game string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	var added []string
+	var err error
+	switch in.Game {
+	case config.GameDoom:
+		added, err = s.Ctl.ScanPorts()
+	case config.GameBuild:
+		added, err = s.Ctl.ScanBuildPorts()
+	default:
+		added, err = s.Ctl.ScanGamePorts(in.Game)
+	}
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if added == nil {
+		added = []string{}
+	}
+	writeJSON(w, 200, map[string]any{"added": added})
 }
 
 func (s *Server) getCollections(w http.ResponseWriter, r *http.Request) {
@@ -146,6 +309,58 @@ func (s *Server) postConfig(w http.ResponseWriter, r *http.Request) {
 		set("quake_basedir", &c.Quake.BaseDir)
 		set("quake_port", &c.Quake.Port)
 		set("quake_args", &c.Quake.Args)
+		set("device_id", &c.DeviceID)
+		set("iwad_dir", &c.IWADDir)
+		if v := raw["saves_token"]; v != nil && strings.TrimSpace(*v) != "" {
+			c.SavesToken = strings.TrimSpace(*v)
+		}
+		if v := raw["auto_sync_saves"]; v != nil {
+			c.AutoSyncSaves = *v == "true"
+		}
+		if v := raw["device_saves"]; v != nil {
+			c.SaveSpace = ""
+			if *v == "true" {
+				c.SaveSpace = "device"
+			}
+		}
+		if v := raw["hidden_games"]; v != nil {
+			c.HiddenGames = nil
+			for _, g := range strings.Split(*v, ",") {
+				if g = strings.TrimSpace(g); config.ParseGame(g) == g {
+					c.HiddenGames = append(c.HiddenGames, g)
+				}
+			}
+		}
+		// Per-game settings: "<game>.basedir", "<game>.port", "<game>.args", "build.data.<slug>".
+		for key, v := range raw {
+			g, field, ok := strings.Cut(key, ".")
+			if !ok || v == nil || g == config.GameDoom || config.ParseGame(g) != g {
+				continue
+			}
+			gs := c.Settings(g)
+			val := strings.TrimSpace(*v)
+			switch {
+			case field == "basedir" && g != config.GameBuild:
+				gs.BaseDir = val
+			case field == "port":
+				gs.Port = val
+			case field == "args":
+				gs.Args = val
+			case g == config.GameBuild && strings.HasPrefix(field, "data."):
+				slug := strings.TrimPrefix(field, "data.")
+				if build.GameBySlug(slug) == nil {
+					continue
+				}
+				if gs.DataDirs == nil {
+					gs.DataDirs = map[string]string{}
+				}
+				if val == "" {
+					delete(gs.DataDirs, slug)
+				} else {
+					gs.DataDirs[slug] = val
+				}
+			}
+		}
 	})
 	if err != nil {
 		fail(w, 500, err)
