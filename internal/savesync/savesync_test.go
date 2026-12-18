@@ -4,12 +4,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"doom-bridge/internal/config"
 	"doom-bridge/internal/dwm"
+	"doom-bridge/internal/quake"
 	"doom-bridge/internal/state"
 )
 
@@ -217,7 +219,7 @@ func TestPullFromAnotherDevice(t *testing.T) {
 
 func TestResolveRejectsEscapes(t *testing.T) {
 	d, _ := setup(t, "x")
-	ts := targets(d.Cfg, d.State)
+	ts := targets(d.Cfg, d.State, "")
 	for _, p := range []string{"uzdoom/../../etc/passwd", "/abs", "uzdoom/a\\b", "a/b/c/d/e"} {
 		if resolve(ts, "package/pkg_1", p) != "" {
 			t.Fatalf("resolved %q", p)
@@ -260,31 +262,62 @@ func TestCheckReportsDirectionWithoutChangingAnything(t *testing.T) {
 	}
 }
 
-func TestQuakeSavesInGamedir(t *testing.T) {
+func fakePort(t *testing.T, dir, name string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	write(t, p, "#!/bin/sh\n")
+	os.Chmod(p, 0o755)
+	return p
+}
+
+func TestQuakeSavesPerPort(t *testing.T) {
 	srv := newFake()
 	d, root := setup(t, "steamdeck")
 	d.API = srv
-	t.Setenv("HOME", filepath.Join(root, "home"))
+	home := filepath.Join(root, "home")
+	t.Setenv("HOME", home)
 	base := filepath.Join(root, "quake")
-	d.State.Quake = map[string]state.QuakePackage{"q1": {Title: "AD", BaseDir: base, Gamedir: "ad", Files: []string{"pak0.pak"}}}
-	write(t, filepath.Join(base, "ad", "s0.sav"), "quick")
+	d.State.Quake = map[string]state.QuakePackage{
+		"q1": {Title: "AD", BaseDir: base, Gamedir: "ad", Files: []string{"pak0.pak"}},
+		"q2": {Title: "Copper", BaseDir: base, Gamedir: "copper", Files: []string{"pak0.pak"}},
+	}
+	d.Cfg.Quake.Ports = []quake.Port{
+		{Name: "Quakespasm", Path: fakePort(t, root, "quakespasm")},
+		{Name: "Ironwail", Path: fakePort(t, root, "ironwail")},
+	}
+	d.Cfg.Quake.Port = "Ironwail"
+	// ad: Ironwail keeps its saves in its user folder; Quakespasm's are in the gamedir.
+	write(t, filepath.Join(home, ".ironwail", "ad", "s0.sav"), "ironwail save")
+	write(t, filepath.Join(home, ".ironwail", "ad", "config.cfg"), "ironwail cfg")
+	write(t, filepath.Join(base, "ad", "s1.sav"), "quakespasm save")
 	write(t, filepath.Join(base, "ad", "pak0.pak"), "not a save")
-	write(t, filepath.Join(base, "ad", "config.cfg"), "not synced")
+	write(t, filepath.Join(base, "ad", "autoexec.cfg"), "not synced")
 	write(t, filepath.Join(base, "ad", "maps", "deep.sav"), "only top level")
-	write(t, filepath.Join(root, "home", ".ironwail", "ad", "s1.sav"), "ironwail user dir")
+	// copper: no Ironwail user folder, so Ironwail uses the gamedir and Quakespasm shares it.
+	write(t, filepath.Join(base, "copper", "s0.sav"), "copper save")
 
 	res, err := Sync(context.Background(), d)
-	if err != nil || res.Uploaded != 2 {
-		t.Fatalf("%+v %v %v", res, err, srv.files)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, k := range []string{"steamdeck|package/q1|quake/s0.sav", "steamdeck|package/q1|ironwail/s1.sav"} {
-		if _, ok := srv.files[k]; !ok {
-			t.Fatalf("missing %s in %v", k, srv.files)
+	want := []string{
+		"steamdeck|package/q1|ironwail/config.cfg", "steamdeck|package/q1|ironwail/s0.sav",
+		"steamdeck|package/q1|quakespasm/s1.sav", "steamdeck|package/q2|ironwail/s0.sav",
+	}
+	var got []string
+	for k := range srv.files {
+		if strings.Contains(k, "package/q") {
+			got = append(got, k)
 		}
 	}
-	// A save from the server lands in the gamedir; anything else under the scope does not.
-	srv.files["steamdeck|package/q1|quake/s2.sav"] = &fakeFile{[]byte("other device"), 1}
-	srv.files["steamdeck|package/q1|quake/progs.dat"] = &fakeFile{[]byte("evil"), 1}
+	sort.Strings(got)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") || res.Uploaded != len(got) {
+		t.Fatalf("uploaded %d:\n%s", res.Uploaded, strings.Join(got, "\n"))
+	}
+
+	// A save from the server lands in the mapped folder; other files under the scope do not.
+	srv.files["steamdeck|package/q1|quakespasm/s2.sav"] = &fakeFile{[]byte("other device"), 1}
+	srv.files["steamdeck|package/q1|quakespasm/progs.dat"] = &fakeFile{[]byte("evil"), 1}
 	if _, err := Sync(context.Background(), d); err != nil {
 		t.Fatal(err)
 	}
@@ -293,5 +326,30 @@ func TestQuakeSavesInGamedir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(base, "ad", "progs.dat")); err == nil {
 		t.Fatal("non-save file written into the gamedir")
+	}
+
+	// Limited to Doom, Quake files are left alone; limited to Quake, Doom's are.
+	write(t, filepath.Join(base, "copper", "s9.sav"), "new")
+	write(t, filepath.Join(root, "saves", "pkg_1", "UZDoom", "save01.zds"), "doom")
+	d.Game = config.GameDoom
+	if res, _ := Sync(context.Background(), d); res.Uploaded != 1 {
+		t.Fatalf("doom only: %+v", res)
+	}
+	d.Game = config.GameQuake
+	if res, _ := Sync(context.Background(), d); res.Uploaded != 1 || srv.files["steamdeck|package/q2|ironwail/s9.sav"] == nil {
+		t.Fatalf("quake only: %+v", res)
+	}
+}
+
+func TestQuakeSavesWithoutPorts(t *testing.T) {
+	srv := newFake()
+	d, root := setup(t, "x")
+	d.API = srv
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	base := filepath.Join(root, "quake")
+	d.State.Quake = map[string]state.QuakePackage{"q1": {BaseDir: base, Gamedir: "ad"}}
+	write(t, filepath.Join(base, "ad", "s0.sav"), "s")
+	if _, err := Sync(context.Background(), d); err != nil || srv.files["x|package/q1|quake/s0.sav"] == nil {
+		t.Fatalf("%v %v", err, srv.files)
 	}
 }

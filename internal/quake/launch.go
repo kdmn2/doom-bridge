@@ -16,14 +16,17 @@ type Launch struct {
 }
 
 // Args builds the port's command line: -basedir, -game, the mission pack switch, the extra
-// arguments, then +map.
+// arguments, then +map. Without a gamedir the port starts plain Quake.
 func (l Launch) Args() []string {
-	args := []string{"-basedir", l.BaseDir, "-game", l.Gamedir}
-	if f := (BaseGame{ID: l.BaseGame}).Flag(); f != "" {
-		args = append(args, f)
+	args := []string{"-basedir", l.BaseDir}
+	if l.Gamedir != "" {
+		args = append(args, "-game", l.Gamedir)
+		if f := (BaseGame{ID: l.BaseGame}).Flag(); f != "" {
+			args = append(args, f)
+		}
 	}
 	args = append(args, strings.Fields(l.Extra)...)
-	if m := strings.TrimSpace(l.StartMap); m != "" {
+	if m := strings.TrimSpace(l.StartMap); m != "" && l.Gamedir != "" {
 		args = append(args, "+map", m)
 	}
 	return args
@@ -32,8 +35,8 @@ func (l Launch) Args() []string {
 // Command returns the command that starts the mod with port. A Flatpak is given access to the
 // base folder, which is usually outside its sandbox.
 func (l Launch) Command(p Port) (*exec.Cmd, error) {
-	if l.BaseDir == "" || l.Gamedir == "" {
-		return nil, errors.New("no Quake base folder or gamedir")
+	if l.BaseDir == "" {
+		return nil, errors.New("no Quake base folder set")
 	}
 	if p.Flatpak != "" {
 		args := append([]string{"run", "--filesystem=" + l.BaseDir, p.Flatpak}, l.Args()...)

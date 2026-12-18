@@ -29,6 +29,8 @@ type quakeUI struct {
 
 	mods     []ctl.QuakeMod
 	playBtns []widget.Clickable
+	plainBtn widget.Clickable // couch-quake, or the port without a mod
+	plainTo  string           // what plainBtn starts, "" if nothing can
 	playList widget.List
 	playMsg  string
 }
@@ -90,6 +92,23 @@ func (u *ui) loadQuakeMods() {
 	u.q.mods = u.c.QuakeMods()
 	u.q.playBtns = make([]widget.Clickable, len(u.q.mods))
 	u.q.playMsg = ""
+	u.q.plainTo, _ = u.c.CheckQuakePlay("")
+}
+
+// playQuake runs the same flow as "doom-bridge --game quake play --mod <id>": sync saves, play,
+// sync saves, then this window comes back (see handOver). mod "" starts couch-quake or plain Quake.
+func (u *ui) playQuake(mod string) {
+	if _, err := u.c.CheckQuakePlay(mod); err != nil {
+		u.q.playMsg = "Could not start: " + err.Error()
+		return
+	}
+	args := []string{"play", "--game", "quake"}
+	if mod != "" {
+		args = append(args, "--mod", mod)
+	}
+	if err := handOver(args); err != nil {
+		u.q.playMsg = "Could not start: " + err.Error()
+	}
 }
 
 // handleQuake reacts to the Quake screens' buttons.
@@ -108,13 +127,11 @@ func (u *ui) handleQuake(gtx layout.Context) {
 	if u.screen == screenQuakePlay {
 		for i := range q.playBtns {
 			for q.playBtns[i].Clicked(gtx) {
-				m := q.mods[i]
-				if err := u.c.PlayQuake(m); err != nil {
-					q.playMsg = "Could not start: " + err.Error()
-				} else {
-					q.playMsg = "Started " + m.Title + "."
-				}
+				u.playQuake(q.mods[i].PackageID)
 			}
+		}
+		for q.plainBtn.Clicked(gtx) {
+			u.playQuake("")
 		}
 		for q.backBtn.Clicked(gtx) {
 			u.screen = screenMain
@@ -241,11 +258,20 @@ func (u *ui) quakePlayView(gtx layout.Context) layout.Dimensions {
 	cfg := u.c.Config()
 	portText := "No Quake port found: add one in Settings."
 	if p := cfg.QuakePort(); p != nil {
-		portText = "Starts with " + p.Label() + ". Close the game to come back here."
+		portText = "Mods start with " + p.Label() + ". Saves are synced before and after; close the game to come back here."
 	}
 	rows := []layout.Widget{
 		u.label("Play Quake", u.th.Palette.Fg, 26),
 		u.label(portText, muted, 14),
+	}
+	if q.plainTo != "" {
+		text := "Open " + q.plainTo
+		if q.plainTo != "couch-quake" {
+			text = "Plain Quake with " + q.plainTo
+		}
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return u.button(gtx, &q.plainBtn, text, false, true)
+		})
 	}
 	for i, m := range q.mods {
 		i, m := i, m

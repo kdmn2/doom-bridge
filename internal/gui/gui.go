@@ -1107,3 +1107,34 @@ func openProgram(path string) error {
 	}
 	return nil
 }
+
+// shQuote quotes s for sh.
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// handOver replaces this process with a shell that runs this program with args (with the same
+// flags this window was started with, so the same config is used), waits for it, and then starts
+// the window again, like openProgram does for couch-doom.
+func handOver(args []string) error {
+	self := os.Getenv("APPIMAGE")
+	if self == "" {
+		var err error
+		if self, err = os.Executable(); err != nil {
+			return err
+		}
+	}
+	self, err := filepath.Abs(self)
+	if err != nil {
+		return err
+	}
+	quote := func(words []string) string {
+		q := make([]string, len(words))
+		for i, w := range words {
+			q[i] = shQuote(w)
+		}
+		return strings.Join(q, " ")
+	}
+	again := append([]string{self}, os.Args[1:]...)
+	run := append(append([]string{}, again...), args...)
+	script := quote(run) + "; exec " + quote(again)
+	return syscall.Exec("/bin/sh", []string{"sh", "-c", script}, os.Environ())
+}

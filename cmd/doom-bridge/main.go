@@ -32,9 +32,11 @@ import (
 func main() {
 	cfgPath := flag.String("config", config.DefaultPath(), "path of the config file")
 	noOpen := flag.Bool("no-open", false, "with the web command: do not open the browser")
-	game := flag.String("game", "doom", "with sync and play: doom or quake")
+	game := flag.String("game", "doom", "with sync, saves and play: doom or quake")
+	mod := flag.String("mod", "", "with --game quake play: the installed mod to start (gamedir or package id)")
+	portID := flag.String("port", "", "with --game quake play: the Quake port to use (name, Flatpak id or program)")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: doom-bridge [flags] [web|sync|saves|play]\n\n  (no command)  open the window (use this in Game Mode)\n  web           serve the same screen as a local web page for a desktop browser\n  sync          headless: sync the collections chosen last time\n  saves         headless: sync saved games and port config with the server\n  saves pull <device>   copy another device's saves here\n  play          headless: sync saves, run couch-doom, sync saves again\n  --game quake sync         sync the Quake collections chosen last time\n  --game quake play [mod]   sync saves, run the Quake port on an installed mod\n                            (package id or gamedir; optional with one mod), sync saves again\n\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: doom-bridge [flags] [web|sync|saves|play]\n\n  (no command)  open the window (use this in Game Mode)\n  web           serve the same screen as a local web page for a desktop browser\n  sync          headless: sync the collections chosen last time\n  saves         headless: sync saved games and port config with the server\n  saves pull <device>   copy another device's saves here\n  play          headless: sync saves, run couch-doom, sync saves again\n  --game quake sync         sync the Quake collections chosen last time\n  --game quake saves        sync only Quake saves (plain saves syncs both games)\n  --game quake play [--mod <gamedir|package id>] [--port <port>]\n                            sync Quake saves, run the port on the mod (without --mod:\n                            couch-quake if found, else the port), sync saves again\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -55,6 +57,12 @@ func main() {
 		fmt.Fprintf(os.Stderr, "--game must be doom or quake, not %q\n", g)
 		os.Exit(2)
 	}
+	savesGame := "" // plain "saves" syncs both games' files
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "game" {
+			savesGame = *game
+		}
+	})
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -63,10 +71,14 @@ func main() {
 		os.Exit(headless(cfg, *game))
 	}
 	if flag.Arg(0) == "saves" {
-		os.Exit(headlessSaves(cfg, flag.Arg(1), flag.Arg(2)))
+		os.Exit(headlessSaves(cfg, flag.Arg(1), flag.Arg(2), savesGame))
 	}
 	if flag.Arg(0) == "play" && *game == config.GameQuake && flag.NArg() <= 2 {
-		os.Exit(playQuake(cfg, flag.Arg(1)))
+		m := *mod
+		if m == "" {
+			m = flag.Arg(1) // also accepted as a word: play --game quake ad
+		}
+		os.Exit(playQuake(cfg, m, *portID))
 	}
 	if flag.Arg(0) == "play" && flag.NArg() == 1 {
 		os.Exit(play(cfg))
@@ -134,7 +146,7 @@ func headless(cfg *config.Config, game string) int {
 	return 0
 }
 
-func headlessSaves(cfg *config.Config, sub, device string) int {
+func headlessSaves(cfg *config.Config, sub, device, game string) int {
 	if cfg.ServerURL == "" || cfg.SavesToken == "" {
 		fmt.Fprintln(os.Stderr, "set server_url and saves_token in the config first")
 		return 1
@@ -154,7 +166,7 @@ func headlessSaves(cfg *config.Config, sub, device string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	deps := savesync.Deps{Cfg: cfg, API: dwm.NewSaves(cfg.ServerURL, cfg.SavesToken), State: st, Log: func(m string) { fmt.Println(m) }}
+	deps := savesync.Deps{Game: game, Cfg: cfg, API: dwm.NewSaves(cfg.ServerURL, cfg.SavesToken), State: st, Log: func(m string) { fmt.Println(m) }}
 	var res *savesync.Result
 	if sub == "pull" {
 		res, err = savesync.Pull(ctx, deps, device)
@@ -175,29 +187,21 @@ func headlessSaves(cfg *config.Config, sub, device string) int {
 	return 0
 }
 
-// playQuake runs the Quake port on an installed mod between two saves syncs.
-func playQuake(cfg *config.Config, name string) int {
+// playQuake syncs Quake saves, runs the port on an installed mod (or couch-quake, or plain
+// Quake), waits for it, and syncs Quake saves again. It needs no server for the launch itself.
+func playQuake(cfg *config.Config, mod, portID string) int {
 	st, err := state.Load(config.DataDir())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "state:", err)
 		return 1
 	}
-	mod, err := ctl.FindQuakeMod(st, cfg.Quake.BaseDir, name)
+	cmd, name, err := ctl.QuakePlayCommand(*cfg, st, mod, portID, fsutil.Home(), filepath.SplitList(os.Getenv("PATH")))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	port, launch, err := ctl.QuakeLaunch(*cfg, mod)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	cmd, err := launch.Command(*port)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	return runBetweenSaves(cfg, port.Name, cmd)
+	fmt.Println("Starting", strings.Join(cmd.Args, " "))
+	return runBetweenSaves(cfg, name, cmd, config.GameQuake)
 }
 
 // play runs couch-doom between two saves syncs. A failed sync (offline, say) never keeps the
@@ -210,28 +214,18 @@ func play(cfg *config.Config) int {
 	}
 	cmd := exec.Command(exe)
 	cmd.Dir = filepath.Dir(exe)
-	return runBetweenSaves(cfg, "couch-doom", cmd)
+	return runBetweenSaves(cfg, "couch-doom", cmd, "")
 }
 
-// runBetweenSaves syncs saves, runs cmd, and syncs saves again. A failed sync (offline, say)
-// never keeps the player from playing; the exit code then reports it.
-func runBetweenSaves(cfg *config.Config, name string, cmd *exec.Cmd) int {
+// runBetweenSaves syncs saves (of game; "" = both), runs cmd, and syncs saves again.
+func runBetweenSaves(cfg *config.Config, name string, cmd *exec.Cmd, game string) int {
 	syncSaves := func() int {
 		if cfg.ServerURL == "" || cfg.SavesToken == "" {
 			fmt.Println("Saves sync is not set up; skipped")
 			return 0
 		}
-		return headlessSaves(cfg, "", "")
+		return headlessSaves(cfg, "", "", game)
 	}
-	before := syncSaves()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	runErr := cmd.Run()
-	if runErr != nil {
-		fmt.Fprintf(os.Stderr, "%s: %v\n", name, runErr)
-	}
-	after := syncSaves()
-	if runErr != nil || before != 0 || after != 0 {
-		return 1
-	}
-	return 0
+	return ctl.RunBetweenSaves(name, cmd, syncSaves, os.Stderr)
 }

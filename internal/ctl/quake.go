@@ -3,7 +3,9 @@ package ctl
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -59,29 +61,74 @@ func FindQuakeMod(st *state.State, basedir, name string) (QuakeMod, error) {
 
 // QuakeLaunch is the launch of one mod with the configured port and arguments.
 func QuakeLaunch(cfg config.Config, m QuakeMod) (*quake.Port, quake.Launch, error) {
-	p := cfg.QuakePort()
-	if p == nil {
-		return nil, quake.Launch{}, errors.New("no Quake source port found; add one in Settings (Quake mode)")
+	p, err := cfg.QuakePortByID("")
+	if err != nil {
+		return nil, quake.Launch{}, err
 	}
 	return p, quake.Launch{BaseDir: m.BaseDir, Gamedir: m.Gamedir, BaseGame: m.BaseGame, StartMap: m.StartMap, Extra: cfg.Quake.Args}, nil
 }
 
-// PlayQuake starts the chosen port on an installed mod and returns without waiting for it.
-func (c *Controller) PlayQuake(m QuakeMod) error {
-	port, l, err := QuakeLaunch(c.Config(), m)
+// QuakePlayCommand builds what "play --game quake" runs, from the state alone (no server):
+//   - with mod (package id, gamedir or title): the port (portID, or the default one) on that
+//     mod: -basedir, -game, the mission pack switch, the extra arguments and +map;
+//   - without mod and without portID: couch-quake when it is found below home or in pathDirs;
+//   - otherwise: the port with -basedir only, i.e. plain Quake.
+//
+// It returns the command and a name for messages.
+func QuakePlayCommand(cfg config.Config, st *state.State, mod, portID, home string, pathDirs []string) (*exec.Cmd, string, error) {
+	l := quake.Launch{BaseDir: cfg.Quake.BaseDir, Extra: cfg.Quake.Args}
+	if mod != "" {
+		m, err := FindQuakeMod(st, cfg.Quake.BaseDir, mod)
+		if err != nil {
+			return nil, "", err
+		}
+		l = quake.Launch{BaseDir: m.BaseDir, Gamedir: m.Gamedir, BaseGame: m.BaseGame, StartMap: m.StartMap, Extra: cfg.Quake.Args}
+	} else if portID == "" {
+		if exe := quake.LocateCouchQuake(home, pathDirs); exe != "" {
+			cmd := exec.Command(exe)
+			cmd.Dir = filepath.Dir(exe)
+			return cmd, "couch-quake", nil
+		}
+	}
+	if l.BaseDir == "" {
+		return nil, "", errors.New("the Quake base folder is not set (Settings, in Quake mode)")
+	}
+	p, err := cfg.QuakePortByID(portID)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
-	cmd, err := l.Command(*port)
+	cmd, err := l.Command(*p)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("%s: %w", port.Name, err)
+	return cmd, p.Name, nil
+}
+
+// RunBetweenSaves runs syncSaves, then cmd (waiting for it to exit), then syncSaves again. A
+// failed saves sync never keeps the player from playing; the result is then 1, as it is when the
+// game fails.
+func RunBetweenSaves(name string, cmd *exec.Cmd, syncSaves func() int, stderr io.Writer) int {
+	before := syncSaves()
+	runErr := cmd.Run()
+	if runErr != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", name, runErr)
 	}
-	go cmd.Wait()
-	return nil
+	after := syncSaves()
+	if runErr != nil || before != 0 || after != 0 {
+		return 1
+	}
+	return 0
+}
+
+// CheckQuakePlay reports why "play --game quake" with mod ("" = couch-quake or plain Quake) could
+// not start, without starting anything; label names what would start.
+func (c *Controller) CheckQuakePlay(mod string) (label string, err error) {
+	st, err := state.Load(config.DataDir())
+	if err != nil {
+		return "", err
+	}
+	_, label, err = QuakePlayCommand(c.Config(), st, mod, "", fsutil.Home(), filepath.SplitList(os.Getenv("PATH")))
+	return label, err
 }
 
 // ScanQuakePorts looks for Quake ports on this device, adds the new ones and drops listed ones

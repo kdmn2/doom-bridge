@@ -4,6 +4,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,6 +58,31 @@ func ParseGame(s string) string {
 		return GameQuake
 	}
 	return GameDoom
+}
+
+// QuakePortByID returns the configured, usable Quake port named by id (see quake.Port.Matches);
+// an empty id means the default one (QuakePort).
+func (c Config) QuakePortByID(id string) (*quake.Port, error) {
+	if strings.TrimSpace(id) == "" {
+		if p := c.QuakePort(); p != nil {
+			return p, nil
+		}
+		return nil, errors.New("no Quake source port found; add one in Settings (Quake mode)")
+	}
+	for i := range c.Quake.Ports {
+		p := &c.Quake.Ports[i]
+		if p.Matches(id) {
+			if prob := p.Problem(); prob != "" {
+				return nil, errors.New(p.Name + ": " + prob)
+			}
+			return p, nil
+		}
+	}
+	var names []string
+	for _, p := range c.Quake.Ports {
+		names = append(names, p.Label())
+	}
+	return nil, fmt.Errorf("no Quake port %q; configured: %s", id, strings.Join(names, ", "))
 }
 
 // QuakePort returns the port Play uses: the chosen one if it is usable, else the first usable
