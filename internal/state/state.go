@@ -26,8 +26,10 @@ type SaveBase struct {
 	ConflictFile string `json:"conflict_file,omitempty"` // where that copy is
 }
 
-// QuakePackage is one Quake package installed as a gamedir in the Quake base folder.
+// QuakePackage is one package of a gamedir game (Quake, Quake II, Half-Life) installed as a
+// gamedir in that game's base folder.
 type QuakePackage struct {
+	Game      string   `json:"game,omitempty"` // family: "" or "quake", "quake2", "halflife"
 	Title     string   `json:"title"`
 	ReleaseID string   `json:"release_id"`
 	BaseDir   string   `json:"basedir"`             // Quake base folder it was installed into
@@ -48,8 +50,10 @@ type State struct {
 	Packages   map[string]Package `json:"packages"`         // by packageId
 	// Quake mode keeps its own choice of collections and its own installs.
 	QuakeSelected []string                `json:"quake_selected_collections,omitempty"`
-	Quake         map[string]QuakePackage `json:"quake_packages,omitempty"` // by packageId
-	path          string
+	Quake         map[string]QuakePackage `json:"quake_packages,omitempty"` // by packageId, every gamedir game
+	// GameSelected are the other games' choices of collections, by family id.
+	GameSelected map[string][]string `json:"game_selected_collections,omitempty"`
+	path         string
 }
 
 func Load(dir string) (*State, error) {
@@ -79,4 +83,39 @@ func (s *State) Save() error {
 		return err
 	}
 	return fsutil.WriteFileAtomic(s.path, data, 0o644)
+}
+
+// GameOf is the family of an installed gamedir package ("quake" for entries written before the
+// other games).
+func (p QuakePackage) GameOf() string {
+	if p.Game == "" {
+		return "quake"
+	}
+	return p.Game
+}
+
+// SelectedFor returns game's chosen collections.
+func (s *State) SelectedFor(game string) []string {
+	switch game {
+	case "", "doom":
+		return s.Selected
+	case "quake":
+		return s.QuakeSelected
+	}
+	return s.GameSelected[game]
+}
+
+// SetSelected records game's chosen collections.
+func (s *State) SetSelected(game string, sel []string) {
+	switch game {
+	case "", "doom":
+		s.Selected = sel
+	case "quake":
+		s.QuakeSelected = sel
+	default:
+		if s.GameSelected == nil {
+			s.GameSelected = map[string][]string{}
+		}
+		s.GameSelected[game] = sel
+	}
 }

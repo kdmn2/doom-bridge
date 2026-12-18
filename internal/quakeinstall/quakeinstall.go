@@ -129,7 +129,7 @@ func Install(basedir, gamedir string, srcs []Source, o Options) ([]string, error
 		return nil, errors.New("no package id")
 	}
 	if st, err := os.Stat(basedir); err != nil || !st.IsDir() {
-		return nil, fmt.Errorf("Quake base folder %s not found", basedir)
+		return nil, fmt.Errorf("base folder %s not found", basedir)
 	}
 	target := filepath.Join(basedir, gamedir)
 	prior, exists, err := readMarker(target)

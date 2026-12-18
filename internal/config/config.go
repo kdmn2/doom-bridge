@@ -37,43 +37,106 @@ type Config struct {
 	Engine        string `json:"engine"`         // engine name or id for new presets; empty = automatic
 	Listen        string `json:"listen"`         // local UI address
 	Section       string `json:"preset_section"` // separator title that owns bridge presets
-	Game          string `json:"game"`           // mode shown last: "doom" (default) or "quake"
+	Game          string `json:"game"`           // mode shown last: a game family, "doom" by default
 	Quake         Quake  `json:"quake"`          // Quake mode's own settings
+	// Games holds the settings of the other games (quake2, halflife, build), by family id.
+	Games map[string]*Quake `json:"games,omitempty"`
 }
 
-// Quake holds Quake mode's settings, kept apart from Doom's.
+// Quake holds one game's settings, kept apart from Doom's: Quake's (Config.Quake) and those of
+// the other games (Config.Games). The name predates the other games.
 type Quake struct {
-	BaseDir string       `json:"basedir"` // Quake base folder: the one holding id1/pak0.pak; mods are installed beside id1
+	BaseDir string       `json:"basedir"` // base folder: the one holding the base game folder (id1, baseq2, valve); mods go beside it
 	Port    string       `json:"port"`    // name of the port Play uses; empty = the first usable one
-	Args    string       `json:"args"`    // extra command line for every Quake launch
-	Ports   []quake.Port `json:"ports"`   // Quake ports found on this device or added by hand
+	Args    string       `json:"args"`    // extra command line for every launch
+	Ports   []quake.Port `json:"ports"`   // ports found on this device or added by hand
+	// DataDirs are, for Build, the folders holding each base game's data (DUKE3D.GRP, BLOOD.RFF),
+	// by base game slug.
+	DataDirs map[string]string `json:"data_dirs,omitempty"`
 }
 
-// Game modes.
+// GameSettings is the settings type of one game.
+type GameSettings = Quake
+
+// Game modes: the game families (the server's docs/GAMES.md).
 const (
-	GameDoom  = "doom"
-	GameQuake = "quake"
+	GameDoom     = "doom"
+	GameQuake    = "quake"
+	GameQuake2   = "quake2"
+	GameHalfLife = "halflife"
+	GameBuild    = "build"
 )
 
-// ParseGame normalises a mode name; anything but "quake" is Doom.
+// AllGames lists the games in display order.
+var AllGames = []string{GameDoom, GameQuake, GameQuake2, GameHalfLife, GameBuild}
+
+// GameTitle is a game's display name.
+func GameTitle(g string) string {
+	switch g {
+	case GameQuake:
+		return "Quake"
+	case GameQuake2:
+		return "Quake II"
+	case GameHalfLife:
+		return "Half-Life"
+	case GameBuild:
+		return "Build"
+	}
+	return "Doom"
+}
+
+// ParseGame normalises a mode name; anything unknown is Doom.
 func ParseGame(s string) string {
-	if strings.EqualFold(strings.TrimSpace(s), GameQuake) {
-		return GameQuake
+	s = strings.ToLower(strings.TrimSpace(s))
+	for _, g := range AllGames {
+		if s == g {
+			return g
+		}
 	}
 	return GameDoom
 }
 
-// QuakePortByID returns the configured, usable Quake port named by id (see quake.Port.Matches);
-// an empty id means the default one (QuakePort).
-func (c Config) QuakePortByID(id string) (*quake.Port, error) {
+// Settings returns game's settings (Quake's for "quake"), creating them when missing. Doom has
+// none here (its settings are the top-level fields).
+func (c *Config) Settings(game string) *Quake {
+	if game == GameQuake {
+		return &c.Quake
+	}
+	if c.Games == nil {
+		c.Games = map[string]*Quake{}
+	}
+	if c.Games[game] == nil {
+		c.Games[game] = &Quake{}
+	}
+	return c.Games[game]
+}
+
+// settingsOf is Settings without creating anything.
+func (c Config) settingsOf(game string) Quake {
+	if game == GameQuake {
+		return c.Quake
+	}
+	if g := c.Games[game]; g != nil {
+		return *g
+	}
+	return Quake{}
+}
+
+// QuakePortByID returns the configured, usable Quake port named by id (see PortByID).
+func (c Config) QuakePortByID(id string) (*quake.Port, error) { return c.PortByID(GameQuake, id) }
+
+// PortByID returns game's configured, usable port named by id (see quake.Port.Matches); an
+// empty id means the default one (GamePort).
+func (c Config) PortByID(game, id string) (*quake.Port, error) {
+	gs := c.settingsOf(game)
 	if strings.TrimSpace(id) == "" {
-		if p := c.QuakePort(); p != nil {
+		if p := c.GamePort(game); p != nil {
 			return p, nil
 		}
-		return nil, errors.New("no Quake source port found; add one in Settings (Quake mode)")
+		return nil, fmt.Errorf("no %s source port found; add one in Settings (%s mode)", GameTitle(game), GameTitle(game))
 	}
-	for i := range c.Quake.Ports {
-		p := &c.Quake.Ports[i]
+	for i := range gs.Ports {
+		p := &gs.Ports[i]
 		if p.Matches(id) {
 			if prob := p.Problem(); prob != "" {
 				return nil, errors.New(p.Name + ": " + prob)
@@ -82,22 +145,26 @@ func (c Config) QuakePortByID(id string) (*quake.Port, error) {
 		}
 	}
 	var names []string
-	for _, p := range c.Quake.Ports {
+	for _, p := range gs.Ports {
 		names = append(names, p.Label())
 	}
-	return nil, fmt.Errorf("no Quake port %q; configured: %s", id, strings.Join(names, ", "))
+	return nil, fmt.Errorf("no %s port %q; configured: %s", GameTitle(game), id, strings.Join(names, ", "))
 }
 
-// QuakePort returns the port Play uses: the chosen one if it is usable, else the first usable
-// one (they are kept in order of preference). Nil if there is none.
-func (c Config) QuakePort() *quake.Port {
+// QuakePort returns the port Quake's Play uses (see GamePort).
+func (c Config) QuakePort() *quake.Port { return c.GamePort(GameQuake) }
+
+// GamePort returns the port game's Play uses: the chosen one if it is usable, else the first
+// usable one (they are kept in order of preference). Nil if there is none.
+func (c Config) GamePort(game string) *quake.Port {
+	gs := c.settingsOf(game)
 	var first *quake.Port
-	for i := range c.Quake.Ports {
-		p := &c.Quake.Ports[i]
+	for i := range gs.Ports {
+		p := &gs.Ports[i]
 		if p.Problem() != "" {
 			continue
 		}
-		if c.Quake.Port != "" && strings.EqualFold(p.Name, c.Quake.Port) || c.Quake.Port == p.Label() {
+		if gs.Port != "" && strings.EqualFold(p.Name, gs.Port) || gs.Port == p.Label() {
 			return p
 		}
 		if first == nil {
@@ -253,13 +320,19 @@ func (c *Config) ApplyDefaults() {
 		c.Section = "FPS Bridge"
 	}
 	c.Game = ParseGame(c.Game)
-	c.Quake.BaseDir = strings.TrimSpace(c.Quake.BaseDir)
-	if c.Quake.BaseDir == "~" || strings.HasPrefix(c.Quake.BaseDir, "~/") {
-		c.Quake.BaseDir = filepath.Join(home, strings.TrimPrefix(c.Quake.BaseDir, "~"))
-	}
-	if c.Quake.BaseDir == "" {
-		if found := quake.FindBaseDirs(home); len(found) > 0 {
-			c.Quake.BaseDir = found[0]
+	for _, g := range []string{GameQuake, GameQuake2, GameHalfLife} {
+		gs := c.settingsOf(g)
+		bd := strings.TrimSpace(gs.BaseDir)
+		if bd == "~" || strings.HasPrefix(bd, "~/") {
+			bd = filepath.Join(home, strings.TrimPrefix(bd, "~"))
+		}
+		if bd == "" {
+			if found := quake.SpecFor(g).FindBaseDirs(home); len(found) > 0 {
+				bd = found[0]
+			}
+		}
+		if bd != gs.BaseDir {
+			c.Settings(g).BaseDir = bd
 		}
 	}
 	if c.OptionsPath == "" {

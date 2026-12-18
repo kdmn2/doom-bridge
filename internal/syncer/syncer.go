@@ -260,7 +260,10 @@ func resolve(ctx context.Context, d Deps, doc *runner.Doc, iwads *iwadIndex, pac
 	if err != nil {
 		return nil, fmt.Errorf("package %s: %w", packageID, err)
 	}
-	if bmm.GameFamily(pkg.Family) != bmm.FamilyDoom {
+	if f := bmm.GameFamily(pkg.Family); f != bmm.FamilyDoom {
+		if f == "" {
+			return nil, fmt.Errorf("%s is a %s package, which this fps-bridge does not know; update it", pkg.Title, pkg.Family)
+		}
 		return nil, errOtherFamily
 	}
 	releaseID, err := latestRelease(d, pkg)
