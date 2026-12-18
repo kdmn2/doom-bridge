@@ -16,6 +16,7 @@ import (
 	"fps-bridge/internal/couchdoom"
 	"fps-bridge/internal/fsutil"
 	"fps-bridge/internal/portlaunch"
+	"fps-bridge/internal/quake"
 	"fps-bridge/internal/runner"
 	"fps-bridge/internal/savesync"
 	"fps-bridge/internal/standalone"
@@ -197,9 +198,9 @@ func (c *Controller) Start(selected []string, deleteFiles bool) error {
 			Progress: func(n int64) { c.mutate(func(j *Job) { j.Done += n }) },
 			Total:    func(n int64) { c.mutate(func(j *Job) { j.Total = n }) },
 		}
-		sync := syncer.Sync
-		if config.ParseGame(cfg.Game) == config.GameQuake {
-			sync = syncer.SyncQuake
+		sync := syncer.ForGame(config.ParseGame(cfg.Game))
+		if sync == nil {
+			sync = syncer.Sync
 		}
 		res, err := sync(ctx, deps, selected)
 		c.mutate(func(j *Job) {
@@ -244,7 +245,13 @@ func (c *Controller) CheckSaves(ctx context.Context) (p savesync.Pending, ok boo
 // RunningPort returns the name of a configured source port that is running right now, or "".
 // Saves are not synced while one is, because its files may be half written.
 func RunningPort(cfg config.Config) string {
-	for _, p := range cfg.Quake.Ports {
+	gamePorts := append([]quake.Port{}, cfg.Quake.Ports...)
+	for _, g := range cfg.Games {
+		if g != nil {
+			gamePorts = append(gamePorts, g.Ports...)
+		}
+	}
+	for _, p := range gamePorts {
 		if n := p.ProcessName(); n != "" && runner.ProcessRunning(n) {
 			return p.Name
 		}

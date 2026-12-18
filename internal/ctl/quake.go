@@ -23,18 +23,26 @@ type QuakeMod struct {
 }
 
 // QuakeMods lists the Quake packages installed in the current base folder, by title.
-func (c *Controller) QuakeMods() []QuakeMod {
+func (c *Controller) QuakeMods() []QuakeMod { return c.GameMods(config.GameQuake) }
+
+// GameMods lists a gamedir game's packages installed in its current base folder, by title.
+func (c *Controller) GameMods(game string) []QuakeMod {
 	st, err := state.Load(config.DataDir())
 	if err != nil {
 		return nil
 	}
-	return quakeMods(st, c.Config().Quake.BaseDir)
+	cfg := c.Config()
+	return gameMods(st, game, cfg.Settings(game).BaseDir)
 }
 
 func quakeMods(st *state.State, basedir string) []QuakeMod {
+	return gameMods(st, config.GameQuake, basedir)
+}
+
+func gameMods(st *state.State, game, basedir string) []QuakeMod {
 	var out []QuakeMod
 	for id, p := range st.Quake {
-		if p.BaseDir == basedir && fsutil.Exists(filepath.Join(p.BaseDir, p.Gamedir)) && len(p.Files) > 0 {
+		if p.GameOf() == game && p.BaseDir == basedir && fsutil.Exists(filepath.Join(p.BaseDir, p.Gamedir)) && len(p.Files) > 0 {
 			out = append(out, QuakeMod{id, p})
 		}
 	}
@@ -42,21 +50,26 @@ func quakeMods(st *state.State, basedir string) []QuakeMod {
 	return out
 }
 
-// FindQuakeMod picks an installed mod by package id, gamedir or title (ignoring case).
+// FindQuakeMod picks an installed Quake mod by package id, gamedir or title (ignoring case).
 func FindQuakeMod(st *state.State, basedir, name string) (QuakeMod, error) {
-	mods := quakeMods(st, basedir)
+	return FindGameMod(st, config.GameQuake, basedir, name)
+}
+
+// FindGameMod picks an installed mod of a gamedir game by package id, gamedir or title.
+func FindGameMod(st *state.State, game, basedir, name string) (QuakeMod, error) {
+	mods := gameMods(st, game, basedir)
 	if name == "" {
 		if len(mods) == 1 {
 			return mods[0], nil
 		}
-		return QuakeMod{}, fmt.Errorf("%d Quake mods are installed; name one (package id or gamedir)", len(mods))
+		return QuakeMod{}, fmt.Errorf("%d %s mods are installed; name one (package id or gamedir)", len(mods), config.GameTitle(game))
 	}
 	for _, m := range mods {
 		if m.PackageID == name || strings.EqualFold(m.Gamedir, name) || strings.EqualFold(m.Title, name) {
 			return m, nil
 		}
 	}
-	return QuakeMod{}, fmt.Errorf("no installed Quake mod named %q", name)
+	return QuakeMod{}, fmt.Errorf("no installed %s mod named %q", config.GameTitle(game), name)
 }
 
 // QuakeLaunch is the launch of one mod with the configured port and arguments.
@@ -76,14 +89,24 @@ func QuakeLaunch(cfg config.Config, m QuakeMod) (*quake.Port, quake.Launch, erro
 //
 // It returns the command and a name for messages.
 func QuakePlayCommand(cfg config.Config, st *state.State, mod, portID, home string, pathDirs []string) (*exec.Cmd, string, error) {
-	l := quake.Launch{BaseDir: cfg.Quake.BaseDir, Extra: cfg.Quake.Args}
+	return GamePlayCommand(cfg, st, config.GameQuake, mod, portID, home, pathDirs)
+}
+
+// GamePlayCommand is QuakePlayCommand for any gamedir game; couch-quake is Quake's only.
+func GamePlayCommand(cfg config.Config, st *state.State, game, mod, portID, home string, pathDirs []string) (*exec.Cmd, string, error) {
+	gs := cfg.Settings(game)
+	spec := quake.SpecFor(game)
+	if spec == nil {
+		return nil, "", fmt.Errorf("%s is not a game installed into a mod folder", game)
+	}
+	l := quake.Launch{Spec: spec, BaseDir: gs.BaseDir, Extra: gs.Args}
 	if mod != "" {
-		m, err := FindQuakeMod(st, cfg.Quake.BaseDir, mod)
+		m, err := FindGameMod(st, game, gs.BaseDir, mod)
 		if err != nil {
 			return nil, "", err
 		}
-		l = quake.Launch{BaseDir: m.BaseDir, Gamedir: m.Gamedir, BaseGame: m.BaseGame, StartMap: m.StartMap, Extra: cfg.Quake.Args}
-	} else if portID == "" {
+		l = quake.Launch{Spec: spec, BaseDir: m.BaseDir, Gamedir: m.Gamedir, BaseGame: m.BaseGame, StartMap: m.StartMap, Extra: gs.Args}
+	} else if portID == "" && game == config.GameQuake {
 		if exe := quake.LocateCouchQuake(home, pathDirs); exe != "" {
 			cmd := exec.Command(exe)
 			cmd.Dir = filepath.Dir(exe)
@@ -91,9 +114,9 @@ func QuakePlayCommand(cfg config.Config, st *state.State, mod, portID, home stri
 		}
 	}
 	if l.BaseDir == "" {
-		return nil, "", errors.New("the Quake base folder is not set (Settings, in Quake mode)")
+		return nil, "", fmt.Errorf("the %s base folder is not set (Settings, in %s mode)", spec.Title, spec.Title)
 	}
-	p, err := cfg.QuakePortByID(portID)
+	p, err := cfg.PortByID(game, portID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -123,22 +146,34 @@ func RunBetweenSaves(name string, cmd *exec.Cmd, syncSaves func() int, stderr io
 // CheckQuakePlay reports why "play --game quake" with mod ("" = couch-quake or plain Quake) could
 // not start, without starting anything; label names what would start.
 func (c *Controller) CheckQuakePlay(mod string) (label string, err error) {
+	return c.CheckGamePlay(config.GameQuake, mod)
+}
+
+// CheckGamePlay is CheckQuakePlay for any gamedir game.
+func (c *Controller) CheckGamePlay(game, mod string) (label string, err error) {
 	st, err := state.Load(config.DataDir())
 	if err != nil {
 		return "", err
 	}
-	_, label, err = QuakePlayCommand(c.Config(), st, mod, "", fsutil.Home(), filepath.SplitList(os.Getenv("PATH")))
+	_, label, err = GamePlayCommand(c.Config(), st, game, mod, "", fsutil.Home(), filepath.SplitList(os.Getenv("PATH")))
 	return label, err
 }
 
 // ScanQuakePorts looks for Quake ports on this device, adds the new ones and drops listed ones
 // that are gone. It returns the labels of those added.
-func (c *Controller) ScanQuakePorts() ([]string, error) {
+func (c *Controller) ScanQuakePorts() ([]string, error) { return c.ScanGamePorts(config.GameQuake) }
+
+// ScanGamePorts is ScanQuakePorts for any gamedir game.
+func (c *Controller) ScanGamePorts(game string) ([]string, error) {
+	spec := quake.SpecFor(game)
+	if spec == nil {
+		return nil, fmt.Errorf("no port list for %s", game)
+	}
 	home := fsutil.Home()
-	found := quake.ScanPorts(home, filepath.SplitList(os.Getenv("PATH")), quake.FlatpakRoots(home))
+	found := spec.ScanPorts(home, filepath.SplitList(os.Getenv("PATH")), quake.FlatpakRoots(home))
 	cfg := c.Config()
 	var kept []quake.Port
-	for _, p := range cfg.Quake.Ports {
+	for _, p := range cfg.Settings(game).Ports {
 		if p.Problem() == "" && (p.Flatpak == "" || containsFlatpak(found, p.Flatpak)) {
 			kept = append(kept, p)
 		}
@@ -154,7 +189,7 @@ func (c *Controller) ScanQuakePorts() ([]string, error) {
 			added = append(added, f.Label())
 		}
 	}
-	return added, c.Update(func(n *config.Config) { n.Quake.Ports = kept })
+	return added, c.Update(func(n *config.Config) { n.Settings(game).Ports = kept })
 }
 
 func containsFlatpak(ps []quake.Port, id string) bool {
@@ -167,33 +202,50 @@ func containsFlatpak(ps []quake.Port, id string) bool {
 }
 
 // AddQuakePort adds a Quake port program by path.
-func (c *Controller) AddQuakePort(path string) error {
+func (c *Controller) AddQuakePort(path string) error { return c.AddGamePort(config.GameQuake, path) }
+
+// AddGamePort adds a port program of a gamedir game by path.
+func (c *Controller) AddGamePort(game, path string) error {
+	spec := quake.SpecFor(game)
+	if spec == nil {
+		return fmt.Errorf("no port list for %s", game)
+	}
 	path = strings.TrimSpace(path)
 	if strings.HasPrefix(path, "~/") {
 		path = filepath.Join(fsutil.Home(), path[2:])
 	}
-	p := quake.PortFromPath(path)
+	p := spec.PortFromPath(path)
 	if prob := p.Problem(); prob != "" {
 		return errors.New(prob)
 	}
 	return c.Update(func(n *config.Config) {
-		for _, k := range n.Quake.Ports {
+		gs := n.Settings(game)
+		for _, k := range gs.Ports {
 			if k.Path == p.Path {
 				return
 			}
 		}
-		n.Quake.Ports = append(n.Quake.Ports, p)
+		gs.Ports = append(gs.Ports, p)
 	})
 }
 
 // QuakeBaseDirs lists the Quake base folders found on this device, the configured one first.
-func (c *Controller) QuakeBaseDirs() []string {
-	cur := c.Config().Quake.BaseDir
+func (c *Controller) QuakeBaseDirs() []string { return c.GameBaseDirs(config.GameQuake) }
+
+// GameBaseDirs lists a gamedir game's base folders found on this device, the configured one
+// first.
+func (c *Controller) GameBaseDirs(game string) []string {
+	spec := quake.SpecFor(game)
+	cfg := c.Config()
+	cur := cfg.Settings(game).BaseDir
 	out := []string{}
 	if cur != "" {
 		out = append(out, cur)
 	}
-	for _, d := range quake.FindBaseDirs(fsutil.Home()) {
+	if spec == nil {
+		return out
+	}
+	for _, d := range spec.FindBaseDirs(fsutil.Home()) {
 		if d != cur {
 			out = append(out, d)
 		}

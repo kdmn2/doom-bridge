@@ -37,7 +37,8 @@ type API interface {
 }
 
 type Deps struct {
-	// Game limits the sync to one game's files: config.GameDoom, config.GameQuake, or "" for both.
+	// Game limits the sync to one game's files (config.GameDoom, config.GameQuake, ...), or "" for
+	// every game.
 	Game  string
 	Cfg   *config.Config
 	API   API
@@ -118,13 +119,69 @@ func targets(cfg *config.Config, st *state.State, game string) []target {
 			add(target{scope: "package/" + id, root: cfg.SaveDir(id, p.Name), prefix: key + "/"})
 		}
 	}
-	if game == config.GameQuake {
+	if game != "" && game != config.GameDoom {
 		out = nil
 	}
-	if game != config.GameDoom {
+	if game == "" || game == config.GameQuake {
 		for _, t := range quakeTargets(cfg, st, fsutil.Home()) {
 			add(t)
 		}
+	}
+	for _, g := range []string{config.GameQuake2, config.GameHalfLife} {
+		if game == "" || game == g {
+			for _, t := range gameDirSaveTargets(cfg, st, g, fsutil.Home()) {
+				add(t)
+			}
+		}
+	}
+	return out
+}
+
+// gameDirSaveTargets maps the save folders of each installed Quake II or Half-Life package onto
+// its package scope (docs/GAMES.md): Quake II keeps saves in <user folder>/<gamedir>/save
+// (Yamagi ~/.yq2, Q2PRO ~/.q2pro) or <gamedir>/save, Half-Life in <gamedir>/SAVE. The whole save
+// tree is synced; the first folder that exists wins, so each package maps one folder.
+func gameDirSaveTargets(cfg *config.Config, st *state.State, game, home string) []target {
+	var ids []string
+	for id, p := range st.Quake {
+		if p.GameOf() == game {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	var out []target
+	for _, id := range ids {
+		p := st.Quake[id]
+		if p.BaseDir == "" || p.Gamedir == "" {
+			continue
+		}
+		gd := filepath.Join(p.BaseDir, p.Gamedir)
+		if !fsutil.Exists(gd) {
+			continue
+		}
+		var cands []string
+		switch game {
+		case config.GameQuake2:
+			cands = []string{
+				filepath.Join(home, ".yq2", p.Gamedir, "save"),
+				filepath.Join(home, ".var/app/org.yamagi.YamagiQ2/.yq2", p.Gamedir, "save"),
+				filepath.Join(home, ".q2pro", p.Gamedir, "save"),
+				filepath.Join(gd, "save"),
+			}
+		case config.GameHalfLife:
+			cands = []string{filepath.Join(gd, "SAVE"), filepath.Join(gd, "save")}
+		}
+		root := cands[len(cands)-1]
+		if game == config.GameQuake2 {
+			root = cands[0] // Yamagi, the preferred port, writes to ~/.yq2
+		}
+		for _, c := range cands {
+			if fsutil.Exists(c) {
+				root = c
+				break
+			}
+		}
+		out = append(out, target{scope: "package/" + id, root: root, prefix: game + "/"})
 	}
 	return out
 }
@@ -195,8 +252,10 @@ func quakeTargets(cfg *config.Config, st *state.State, home string) []target {
 		addPort(&cfg.Quake.Ports[i])
 	}
 	var ids []string
-	for id := range st.Quake {
-		ids = append(ids, id)
+	for id, p := range st.Quake {
+		if p.GameOf() == config.GameQuake {
+			ids = append(ids, id)
+		}
 	}
 	sort.Strings(ids)
 	var out []target

@@ -294,3 +294,16 @@ func installQuake(ctx context.Context, d Deps, game, basedir string, pl *quakePl
 		BaseGame: pl.base.ID, StartMap: gd.StartMap, Files: files, Dirs: dirs,
 	}, nil
 }
+
+// ForGame returns the sync of a game mode, nil for a game this bridge cannot sync yet.
+func ForGame(game string) func(context.Context, Deps, []string) (*Result, error) {
+	switch game {
+	case "", "doom":
+		return Sync
+	case "quake", "quake2", "halflife":
+		return func(ctx context.Context, d Deps, sel []string) (*Result, error) {
+			return SyncGameDir(ctx, d, game, sel)
+		}
+	}
+	return nil
+}

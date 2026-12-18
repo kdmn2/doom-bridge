@@ -395,3 +395,27 @@ func TestSharedSpaceAcrossDevices(t *testing.T) {
 		t.Fatalf("SavesSpace = %q", legion.State.SavesSpace)
 	}
 }
+
+func TestQuake2AndHalfLifeSaveTargets(t *testing.T) {
+	home := t.TempDir()
+	q2, hl := filepath.Join(home, "q2"), filepath.Join(home, "hl")
+	os.MkdirAll(filepath.Join(q2, "zaero"), 0o755)
+	os.MkdirAll(filepath.Join(home, ".yq2", "zaero", "save"), 0o755)
+	os.MkdirAll(filepath.Join(hl, "they", "SAVE"), 0o755)
+	st := &state.State{Quake: map[string]state.QuakePackage{
+		"zaero": {Game: "quake2", BaseDir: q2, Gamedir: "zaero"},
+		"they":  {Game: "halflife", BaseDir: hl, Gamedir: "they"},
+	}}
+	cfg := &config.Config{}
+	q := gameDirSaveTargets(cfg, st, config.GameQuake2, home)
+	if len(q) != 1 || q[0].root != filepath.Join(home, ".yq2", "zaero", "save") || q[0].prefix != "quake2/" || q[0].scope != "package/zaero" {
+		t.Fatalf("quake2 targets = %+v", q)
+	}
+	h := gameDirSaveTargets(cfg, st, config.GameHalfLife, home)
+	if len(h) != 1 || h[0].root != filepath.Join(hl, "they", "SAVE") {
+		t.Fatalf("halflife targets = %+v", h)
+	}
+	if len(quakeTargets(cfg, st, home)) != 0 {
+		t.Fatal("Quake II and Half-Life packages mapped as Quake")
+	}
+}

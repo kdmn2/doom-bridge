@@ -35,11 +35,11 @@ func main() {
 	}
 	cfgPath := flag.String("config", config.DefaultPath(), "path of the config file")
 	noOpen := flag.Bool("no-open", false, "with the web command: do not open the browser")
-	game := flag.String("game", "doom", "with sync, saves and play: doom or quake")
-	mod := flag.String("mod", "", "with --game quake play: the installed mod to start (gamedir or package id)")
-	portID := flag.String("port", "", "with --game quake play: the Quake port to use (name, Flatpak id or program)")
+	game := flag.String("game", "doom", "with sync, saves and play: doom, quake, quake2 or halflife")
+	mod := flag.String("mod", "", "with --game <quake|quake2|halflife> play: the installed mod to start (gamedir or package id)")
+	portID := flag.String("port", "", "with --game <quake|quake2|halflife> play: the port to use (name, Flatpak id or program)")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: fps-bridge [flags] [web|sync|saves|play]\n\n  (no command)  open the window (use this in Game Mode)\n  web           serve the same screen as a local web page for a desktop browser\n  sync          headless: sync the collections chosen last time\n  saves         headless: sync saved games and port config with the server\n  saves pull <device>   copy another device's saves here\n  play          headless: sync saves, run couch-doom, sync saves again\n  --game quake sync         sync the Quake collections chosen last time\n  --game quake saves        sync only Quake saves (plain saves syncs both games)\n  --game quake play [--mod <gamedir|package id>] [--port <port>]\n                            sync Quake saves, run the port on the mod (without --mod:\n                            couch-quake if found, else the port), sync saves again\n\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: fps-bridge [flags] [web|sync|saves|play]\n\n  (no command)  open the window (use this in Game Mode)\n  web           serve the same screen as a local web page for a desktop browser\n  sync          headless: sync the collections chosen last time\n  saves         headless: sync saved games and port config with the server\n  saves pull <device>   copy another device's saves here\n  play          headless: sync saves, run couch-doom, sync saves again\n  --game quake sync         sync the Quake collections chosen last time\n  --game quake saves        sync only Quake saves (plain saves syncs both games)\n  --game quake play [--mod <gamedir|package id>] [--port <port>]\n                            sync Quake saves, run the port on the mod (without --mod:\n                            couch-quake if found, else the port), sync saves again\n  --game quake2|halflife sync|saves|play   the same for Quake II and Half-Life\n                            (Half-Life through Steam or Xash3D FWGS)\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -56,8 +56,8 @@ func main() {
 		words, args = append(words, args[0]), args[1:]
 	}
 	flag.CommandLine.Parse(append([]string{"--"}, words...))
-	if g := *game; g != config.GameDoom && g != config.GameQuake {
-		fmt.Fprintf(os.Stderr, "--game must be doom or quake, not %q\n", g)
+	if g := *game; config.ParseGame(g) != g || syncer.ForGame(g) == nil {
+		fmt.Fprintf(os.Stderr, "--game must be doom, quake, quake2 or halflife, not %q\n", g)
 		os.Exit(2)
 	}
 	savesGame := "" // plain "saves" syncs both games' files
@@ -76,12 +76,12 @@ func main() {
 	if flag.Arg(0) == "saves" {
 		os.Exit(headlessSaves(cfg, flag.Arg(1), flag.Arg(2), savesGame))
 	}
-	if flag.Arg(0) == "play" && *game == config.GameQuake && flag.NArg() <= 2 {
+	if flag.Arg(0) == "play" && *game != config.GameDoom && flag.NArg() <= 2 {
 		m := *mod
 		if m == "" {
 			m = flag.Arg(1) // also accepted as a word: play --game quake ad
 		}
-		os.Exit(playQuake(cfg, m, *portID))
+		os.Exit(playQuake(cfg, *game, m, *portID))
 	}
 	if flag.Arg(0) == "play" && flag.NArg() == 1 {
 		os.Exit(play(cfg))
@@ -124,10 +124,7 @@ func headless(cfg *config.Config, game string) int {
 		fmt.Fprintln(os.Stderr, "state:", err)
 		return 1
 	}
-	selected, sync := st.Selected, syncer.Sync
-	if game == config.GameQuake {
-		selected, sync = st.QuakeSelected, syncer.SyncQuake
-	}
+	selected, sync := st.SelectedFor(game), syncer.ForGame(game)
 	if len(selected) == 0 {
 		fmt.Fprintf(os.Stderr, "no %s collections chosen yet; start fps-bridge and pick some first\n", game)
 		return 1
@@ -190,21 +187,21 @@ func headlessSaves(cfg *config.Config, sub, device, game string) int {
 	return 0
 }
 
-// playQuake syncs Quake saves, runs the port on an installed mod (or couch-quake, or plain
-// Quake), waits for it, and syncs Quake saves again. It needs no server for the launch itself.
-func playQuake(cfg *config.Config, mod, portID string) int {
+// playQuake syncs a gamedir game's saves, runs the port on an installed mod (or couch-quake, or
+// the plain game), waits for it, and syncs saves again. It needs no server for the launch itself.
+func playQuake(cfg *config.Config, game, mod, portID string) int {
 	st, err := state.Load(config.DataDir())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "state:", err)
 		return 1
 	}
-	cmd, name, err := ctl.QuakePlayCommand(*cfg, st, mod, portID, fsutil.Home(), filepath.SplitList(os.Getenv("PATH")))
+	cmd, name, err := ctl.GamePlayCommand(*cfg, st, game, mod, portID, fsutil.Home(), filepath.SplitList(os.Getenv("PATH")))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	fmt.Println("Starting", strings.Join(cmd.Args, " "))
-	return runBetweenSaves(cfg, name, cmd, config.GameQuake)
+	return runBetweenSaves(cfg, name, cmd, game)
 }
 
 // play runs couch-doom between two saves syncs. A failed sync (offline, say) never keeps the
