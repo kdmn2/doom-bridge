@@ -1,4 +1,4 @@
-// Command doom-bridge syncs chosen Doom WAD Manager collections onto this machine and
+// Command fps-bridge syncs chosen Boomer Map Manager collections onto this machine and
 // registers them as DoomRunnerPlus presets, which couch-doom then lists.
 package main
 
@@ -17,30 +17,33 @@ import (
 	"strings"
 	"time"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/couchdoom"
-	"doom-bridge/internal/ctl"
-	"doom-bridge/internal/dwm"
-	"doom-bridge/internal/fsutil"
-	"doom-bridge/internal/gui"
-	"doom-bridge/internal/savesync"
-	"doom-bridge/internal/state"
-	"doom-bridge/internal/syncer"
-	"doom-bridge/internal/ui"
+	"fps-bridge/internal/bmm"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/couchdoom"
+	"fps-bridge/internal/ctl"
+	"fps-bridge/internal/fsutil"
+	"fps-bridge/internal/gui"
+	"fps-bridge/internal/savesync"
+	"fps-bridge/internal/state"
+	"fps-bridge/internal/syncer"
+	"fps-bridge/internal/ui"
 )
 
 func main() {
+	for _, m := range config.MigrateLegacyDirs() {
+		fmt.Fprintln(os.Stderr, "moved", m)
+	}
 	cfgPath := flag.String("config", config.DefaultPath(), "path of the config file")
 	noOpen := flag.Bool("no-open", false, "with the web command: do not open the browser")
 	game := flag.String("game", "doom", "with sync, saves and play: doom or quake")
 	mod := flag.String("mod", "", "with --game quake play: the installed mod to start (gamedir or package id)")
 	portID := flag.String("port", "", "with --game quake play: the Quake port to use (name, Flatpak id or program)")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: doom-bridge [flags] [web|sync|saves|play]\n\n  (no command)  open the window (use this in Game Mode)\n  web           serve the same screen as a local web page for a desktop browser\n  sync          headless: sync the collections chosen last time\n  saves         headless: sync saved games and port config with the server\n  saves pull <device>   copy another device's saves here\n  play          headless: sync saves, run couch-doom, sync saves again\n  --game quake sync         sync the Quake collections chosen last time\n  --game quake saves        sync only Quake saves (plain saves syncs both games)\n  --game quake play [--mod <gamedir|package id>] [--port <port>]\n                            sync Quake saves, run the port on the mod (without --mod:\n                            couch-quake if found, else the port), sync saves again\n\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: fps-bridge [flags] [web|sync|saves|play]\n\n  (no command)  open the window (use this in Game Mode)\n  web           serve the same screen as a local web page for a desktop browser\n  sync          headless: sync the collections chosen last time\n  saves         headless: sync saved games and port config with the server\n  saves pull <device>   copy another device's saves here\n  play          headless: sync saves, run couch-doom, sync saves again\n  --game quake sync         sync the Quake collections chosen last time\n  --game quake saves        sync only Quake saves (plain saves syncs both games)\n  --game quake play [--mod <gamedir|package id>] [--port <port>]\n                            sync Quake saves, run the port on the mod (without --mod:\n                            couch-quake if found, else the port), sync saves again\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
-	// Flags may also follow the command (doom-bridge sync --game quake).
+	// Flags may also follow the command (fps-bridge sync --game quake).
 	var words []string
 	for args := flag.Args(); len(args) > 0; {
 		if strings.HasPrefix(args[0], "-") && args[0] != "-" && args[0] != "--" {
@@ -97,7 +100,7 @@ func main() {
 		log.Fatalf("listen on %s: %v", cfg.Listen, err)
 	}
 	url := "http://" + ln.Addr().String() + "/"
-	fmt.Println("Doom Bridge is running at", url, "(Ctrl+C to quit)")
+	fmt.Println("FPS Bridge is running at", url, "(Ctrl+C to quit)")
 	if !*noOpen {
 		go func() { time.Sleep(300 * time.Millisecond); _ = exec.Command("xdg-open", url).Start() }()
 	}
@@ -126,13 +129,13 @@ func headless(cfg *config.Config, game string) int {
 		selected, sync = st.QuakeSelected, syncer.SyncQuake
 	}
 	if len(selected) == 0 {
-		fmt.Fprintf(os.Stderr, "no %s collections chosen yet; start doom-bridge and pick some first\n", game)
+		fmt.Fprintf(os.Stderr, "no %s collections chosen yet; start fps-bridge and pick some first\n", game)
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	res, err := sync(ctx, syncer.Deps{
-		Cfg: cfg, Client: dwm.New(cfg.ServerURL, cfg.Token), State: st,
+		Cfg: cfg, Client: bmm.New(cfg.ServerURL, cfg.Token), State: st,
 		Log: func(m string) { fmt.Println(m) },
 		LocateCouchDoom: func() (string, string) {
 			return couchdoom.Locate(fsutil.Home(), filepath.SplitList(os.Getenv("PATH")))
@@ -152,7 +155,7 @@ func headlessSaves(cfg *config.Config, sub, device, game string) int {
 		return 1
 	}
 	if sub != "" && (sub != "pull" || device == "") {
-		fmt.Fprintln(os.Stderr, "usage: doom-bridge saves [pull <device>]")
+		fmt.Fprintln(os.Stderr, "usage: fps-bridge saves [pull <device>]")
 		return 2
 	}
 	if p := ctl.RunningPort(*cfg); p != "" {
@@ -166,7 +169,7 @@ func headlessSaves(cfg *config.Config, sub, device, game string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	deps := savesync.Deps{Game: game, Cfg: cfg, API: dwm.NewSaves(cfg.ServerURL, cfg.SavesToken), State: st, Log: func(m string) { fmt.Println(m) }}
+	deps := savesync.Deps{Game: game, Cfg: cfg, API: bmm.NewSaves(cfg.ServerURL, cfg.SavesToken), State: st, Log: func(m string) { fmt.Println(m) }}
 	var res *savesync.Result
 	if sub == "pull" {
 		res, err = savesync.Pull(ctx, deps, device)

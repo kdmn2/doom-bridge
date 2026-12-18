@@ -1,16 +1,16 @@
-# doom-bridge
+# fps-bridge
 
 Go companion app (Gio window, local web page and headless commands) for the Steam Deck / Legion Go S.
 It is the **client** in a set of three repos:
 
 | Repo | Path on srubuntu | Role |
 | --- | --- | --- |
-| doom-wad-manager | `~/Projects/doom-wad-manager` | Server: admin UI, read-only launcher API `/api/v1`, writable saves API `/saves/v1` |
-| **doom-bridge** (this) | `~/Projects/doom-bridge` | Client: pulls collections, writes couch-doom presets, unpacks Quake mods, runs ports, syncs saves |
-| quake-mods-server | `~/Projects/quake-mods-site` | **Frozen** (2026-12-18). Replaced by DWM's Quake support plus this bridge. Do not integrate with it |
+| boomer-map-manager | `~/Projects/doom-wad-manager` | Server: admin UI, read-only launcher API `/api/v1`, writable saves API `/saves/v1` |
+| **fps-bridge** (this) | `~/Projects/doom-bridge` | Client: pulls collections, writes couch-doom presets, unpacks Quake mods, runs ports, syncs saves |
+| quake-mods-server | `~/Projects/quake-mods-site` | **Frozen** (2026-12-18). Replaced by BMM's Quake support plus this bridge. Do not integrate with it |
 
 ```
-doom-wad-manager --/api/v1 (read-only, bearer)--> doom-bridge --> couch-doom presets / Quake gamedirs / ports
+boomer-map-manager --/api/v1 (read-only, bearer)--> fps-bridge --> couch-doom presets / Quake gamedirs / ports
                  <--/saves/v1 (read/write, own token)--
 ```
 
@@ -20,10 +20,10 @@ The server repo owns the interface. Read its docs before changing client code th
 
 - `~/Projects/doom-wad-manager/docs/API.md` (+ `openapi.yaml`): routes, manifests, sync, Quake manifests.
 - `~/Projects/doom-wad-manager/docs/SAVES_API.md`: saves API.
-- Server code: `doom-wad-manager/internal/httpapi`, `internal/savesapi`, `internal/manifest`, `internal/quakelayout`.
+- Server code: `boomer-map-manager/internal/httpapi`, `internal/savesapi`, `internal/manifest`, `internal/quakelayout`.
 
 Client side, in this repo:
-- `internal/dwm`: HTTP client (`client.go` for `/api/v1`, `saves.go` for `/saves/v1`).
+- `internal/bmm`: HTTP client (`client.go` for `/api/v1`, `saves.go` for `/saves/v1`).
 - `internal/syncer`: Doom and Quake sync (`quake.go`, `iwads.go`).
 - `internal/quakeinstall`, `internal/unpack`: unpacking Quake ZIPs into `<base folder>/<gamedir>` (archiveRoot, `installDir: "maps"`, safety checks, install marker).
 - `internal/savesync`: saves sync; `internal/portlaunch`, `internal/couchdoom`, `internal/quake`: finding and running ports and launchers.
@@ -35,15 +35,15 @@ If a change needs something the server does not provide yet, change the server a
 ```bash
 go vet ./...
 go test ./... -count=1
-scripts/build-linux.sh ./cmd/doom-bridge   # Docker; builds dist/doom-bridge for SteamOS (glibc 2.34+)
+scripts/build-linux.sh ./cmd/fps-bridge   # Docker; builds dist/fps-bridge for SteamOS (glibc 2.34+)
 ```
 
 Go 1.26. Releases: `scripts/release.sh vX.Y.Z` (needs `gh` and Docker), which publishes the binary and the AppImage that the in-app updater uses. Ask before releasing.
 
 ## Test against the real setup
 
-- Server: `http://192.168.64.188:8082` (`doom-wad-manager-lan` container on srubuntu, this machine).
-- Deck: `ssh deck@192.168.64.44`. Binary `~/doom-bridge`, config `~/.config/doom-bridge/config.json` (holds the API token, never print or commit it), state `~/.local/share/doom-bridge/state.json`, couch-doom state at `~/Documents/doom/CouchDoom/state`.
+- Server: `http://192.168.64.188:8082` (`boomer-map-manager-lan` container on srubuntu, this machine).
+- Legion Go S (SteamOS, user `deck`): `ssh deck@192.168.64.44`. Binary `~/doom-bridge` (installed before the rename; self-update keeps the file name), config `~/.config/fps-bridge/config.json` (moved from `~/.config/doom-bridge` on the first start of fps-bridge) (holds the API token, never print or commit it), state `~/.local/share/fps-bridge/state.json`, couch-doom state at `~/Documents/doom/CouchDoom/state`.
 - The user's engine list contains oddities (a stray `helium` AppImage, an engine named `uzdooom`); never fall back silently when picking an engine or port.
 
 ## Safety rules that must hold

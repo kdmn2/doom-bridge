@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/runner"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/runner"
 )
 
 func exe(t *testing.T, dir, name string) string {

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/runner"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/runner"
 )
 
 func writeOptions(t *testing.T, dir string, absolute bool, enginePaths map[string]string) string {

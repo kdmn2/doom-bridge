@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"doom-bridge/internal/fsutil"
+	"fps-bridge/internal/fsutil"
 )
 
 // ErrNoSettings means couch-doom has not created its settings.ini yet (it has never run).

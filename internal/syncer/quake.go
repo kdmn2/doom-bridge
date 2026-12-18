@@ -8,17 +8,17 @@ import (
 	"sort"
 	"strings"
 
-	"doom-bridge/internal/dwm"
-	"doom-bridge/internal/fetch"
-	"doom-bridge/internal/fsutil"
-	"doom-bridge/internal/quake"
-	"doom-bridge/internal/quakeinstall"
-	"doom-bridge/internal/state"
+	"fps-bridge/internal/bmm"
+	"fps-bridge/internal/fetch"
+	"fps-bridge/internal/fsutil"
+	"fps-bridge/internal/quake"
+	"fps-bridge/internal/quakeinstall"
+	"fps-bridge/internal/state"
 )
 
 type quakePlan struct {
-	pkg      *dwm.Package
-	manifest *dwm.Manifest
+	pkg      *bmm.Package
+	manifest *bmm.Manifest
 	base     quake.BaseGame
 }
 
@@ -195,7 +195,7 @@ func resolveQuake(ctx context.Context, d Deps, bases *quake.BaseGames, packageID
 	if err != nil {
 		return nil, fmt.Errorf("package %s: %w", packageID, err)
 	}
-	if dwm.GameFamily(pkg.Family) != dwm.FamilyQuake {
+	if bmm.GameFamily(pkg.Family) != bmm.FamilyQuake {
 		return nil, errOtherFamily
 	}
 	releaseID, err := latestRelease(d, pkg)
@@ -206,7 +206,7 @@ func resolveQuake(ctx context.Context, d Deps, bases *quake.BaseGames, packageID
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", pkg.Title, err)
 	}
-	if dwm.GameFamily(m.Family) != dwm.FamilyQuake || m.Quake == nil {
+	if bmm.GameFamily(m.Family) != bmm.FamilyQuake || m.Quake == nil {
 		return nil, fmt.Errorf("%s: the server sent no Quake details for release %s, skipped", pkg.Title, releaseID)
 	}
 	if len(m.LoadOrder) == 0 {

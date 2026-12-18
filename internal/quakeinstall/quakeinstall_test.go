@@ -275,3 +275,33 @@ func TestSizeCap(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// A gamedir installed before the rename carries the old marker: it still counts as ours, and the next
+// install replaces the old marker with the new one.
+func TestLegacyMarkerIsAdopted(t *testing.T) {
+	tmp := t.TempDir()
+	base := filepath.Join(tmp, "quake")
+	gd := filepath.Join(base, "mod")
+	os.MkdirAll(gd, 0o755)
+	os.WriteFile(filepath.Join(gd, LegacyMarker), []byte(`{"packageId":"p","releaseId":"r0","files":["pak0.pak"]}`), 0o644)
+	os.WriteFile(filepath.Join(gd, "pak0.pak"), []byte("V0"), 0o644)
+	os.WriteFile(filepath.Join(gd, "s0.sav"), []byte("SAVE"), 0o644)
+
+	if id, ok, err := Owner(base, "mod"); err != nil || !ok || id != "p" {
+		t.Fatalf("Owner = %q %v %v", id, ok, err)
+	}
+	v1 := writeZip(t, tmp, "v1.zip", member{name: "pak0.pak", body: "V1"})
+	if _, err := Install(base, "mod", []Source{{Zip: v1, Name: "v1.zip"}}, Options{PackageID: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(gd, LegacyMarker)); err == nil {
+		t.Fatal("old marker still there")
+	}
+	if _, err := os.Stat(filepath.Join(gd, Marker)); err != nil {
+		t.Fatal("new marker missing")
+	}
+	want := "pak0.pak=V1,s0.sav=SAVE"
+	if got := strings.Join(tree(t, gd), ","); got != want {
+		t.Fatalf("tree = %s, want %s", got, want)
+	}
+}

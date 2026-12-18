@@ -17,11 +17,11 @@ import (
 	"strings"
 	"time"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/dwm"
-	"doom-bridge/internal/fsutil"
-	"doom-bridge/internal/quake"
-	"doom-bridge/internal/state"
+	"fps-bridge/internal/bmm"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/fsutil"
+	"fps-bridge/internal/quake"
+	"fps-bridge/internal/state"
 )
 
 const (
@@ -31,7 +31,7 @@ const (
 
 // API is the part of the saves client the sync needs; tests replace it.
 type API interface {
-	List(ctx context.Context, device string) ([]dwm.SaveItem, error)
+	List(ctx context.Context, device string) ([]bmm.SaveItem, error)
 	Get(ctx context.Context, device, scope, path string) ([]byte, error)
 	Put(ctx context.Context, device, scope, path string, data []byte, modified time.Time, ifVersion int64) (int64, error)
 }
@@ -348,7 +348,7 @@ func Sync(ctx context.Context, d Deps) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	remote := map[string]dwm.SaveItem{}
+	remote := map[string]bmm.SaveItem{}
 	for _, it := range remoteItems {
 		remote[baseKey(it.Scope, it.Path)] = it
 	}
@@ -396,7 +396,7 @@ func Sync(ctx context.Context, d Deps) (*Result, error) {
 			}
 			v, err := d.API.Put(ctx, d.Cfg.DeviceID, scope, path, data, l.mod, ifVersion)
 			switch {
-			case errors.Is(err, dwm.ErrPrecondition):
+			case errors.Is(err, bmm.ErrPrecondition):
 				warn("%s changed on the server while syncing; it will be checked next time", path)
 			case err != nil:
 				warn("%s: upload failed: %v", path, err)
@@ -491,7 +491,7 @@ func Pull(ctx context.Context, d Deps, from string) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	own := map[string]dwm.SaveItem{}
+	own := map[string]bmm.SaveItem{}
 	if mine, err := d.API.List(ctx, d.Cfg.DeviceID); err == nil {
 		for _, it := range mine {
 			own[baseKey(it.Scope, it.Path)] = it
@@ -561,7 +561,7 @@ func Check(ctx context.Context, d Deps) (Pending, error) {
 	if err != nil {
 		return p, err
 	}
-	remote := map[string]dwm.SaveItem{}
+	remote := map[string]bmm.SaveItem{}
 	for _, it := range remoteItems {
 		remote[baseKey(it.Scope, it.Path)] = it
 	}

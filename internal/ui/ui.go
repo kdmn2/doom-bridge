@@ -10,8 +10,8 @@ import (
 	"net/url"
 	"strings"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/ctl"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/ctl"
 )
 
 //go:embed index.html

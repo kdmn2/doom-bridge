@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"doom-bridge/internal/fsutil"
+	"fps-bridge/internal/fsutil"
 )
 
 // Entry mirrors one value of couch-doom's state/descriptions.json.

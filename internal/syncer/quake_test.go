@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/dwm"
-	"doom-bridge/internal/quakeinstall"
-	"doom-bridge/internal/state"
+	"fps-bridge/internal/bmm"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/quakeinstall"
+	"fps-bridge/internal/state"
 )
 
 // quakeFake serves a catalog holding one Doom map and three Quake packages: Copper (a
@@ -97,7 +97,7 @@ func quakeSetup(t *testing.T) (Deps, string) {
 	cfg := &config.Config{ServerURL: srv.URL, Token: "tok", LibraryDir: filepath.Join(dir, "lib"), Quake: config.Quake{BaseDir: base}}
 	cfg.ApplyDefaults()
 	st, _ := state.Load(filepath.Join(dir, "data"))
-	return Deps{Cfg: cfg, Client: dwm.New(srv.URL, "tok"), State: st}, base
+	return Deps{Cfg: cfg, Client: bmm.New(srv.URL, "tok"), State: st}, base
 }
 
 func read(t *testing.T, p string) string {
@@ -214,7 +214,7 @@ func TestDoomSyncSkipsQuakePackages(t *testing.T) {
 	d, _, _ := setup(t) // the Doom fake sends no family at all, like an older server; its tests cover that
 	srv := httptest.NewServer(newQuakeFake("x").handler())
 	t.Cleanup(srv.Close)
-	d.Cfg.ServerURL, d.Client = srv.URL, dwm.New(srv.URL, "tok")
+	d.Cfg.ServerURL, d.Client = srv.URL, bmm.New(srv.URL, "tok")
 	res, err := Sync(context.Background(), d, []string{"mixed"})
 	if err != nil {
 		t.Fatal(err)

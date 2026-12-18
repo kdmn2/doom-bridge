@@ -1,4 +1,4 @@
-// Package update checks GitHub Releases for a newer doom-bridge and replaces the running binary.
+// Package update checks GitHub Releases for a newer fps-bridge and replaces the running binary.
 package update
 
 import (
@@ -18,15 +18,15 @@ import (
 )
 
 // Version is the running build's version ("v1.2.3"); set at build time with
-// -ldflags "-X doom-bridge/internal/update.Version=v1.2.3". "dev" disables update checks.
+// -ldflags "-X fps-bridge/internal/update.Version=v1.2.3". "dev" disables update checks.
 var Version = "dev"
 
 const (
 	// AssetName is the release asset holding the Linux x86-64 binary.
-	AssetName = "doom-bridge-linux-amd64"
+	AssetName = "fps-bridge-linux-amd64"
 	// AppImageAssetName is the release asset holding the same build as an AppImage.
-	AppImageAssetName = "doom-bridge-x86_64.AppImage"
-	apiURL            = "https://api.github.com/repos/kdmn2/doom-bridge/releases/latest"
+	AppImageAssetName = "fps-bridge-x86_64.AppImage"
+	apiURL            = "https://api.github.com/repos/kdmn2/fps-bridge/releases/latest"
 )
 
 // appImagePath is the AppImage file this process was started from ("" when run as a plain binary).
@@ -144,7 +144,7 @@ func apply(ctx context.Context, hc *http.Client, rel *Release, exe string, progr
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("download: %s", resp.Status)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(exe), ".doom-bridge-update-*")
+	tmp, err := os.CreateTemp(filepath.Dir(exe), ".fps-bridge-update-*")
 	if err != nil {
 		return err
 	}

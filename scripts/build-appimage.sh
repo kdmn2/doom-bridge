@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# Wraps dist/doom-bridge (built by scripts/build-linux.sh) into dist/doom-bridge-x86_64.AppImage.
+# Wraps dist/fps-bridge (built by scripts/build-linux.sh) into dist/fps-bridge-x86_64.AppImage.
 # The AppImage carries the binary, its icon and a desktop entry; it uses the system's X11/GL
 # libraries exactly like the plain binary does, so it runs wherever that one runs (SteamOS, ...).
 # Usage: scripts/build-appimage.sh      (run build-linux.sh first, with VERSION=... for a release)
 #
 # Needs appimagetool (https://github.com/AppImage/appimagetool). It is downloaded once from the
-# pinned release below into ~/.cache/doom-bridge and its sha256 is checked; set APPIMAGETOOL to
+# pinned release below into ~/.cache/fps-bridge and its sha256 is checked; set APPIMAGETOOL to
 # use a copy you already have.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tool_version=1.9.1
 tool_sha256="${APPIMAGETOOL_SHA256:-ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0}" # appimagetool 1.9.1 x86_64, as used for v0.8.3
-bin=dist/doom-bridge
-out=dist/doom-bridge-x86_64.AppImage
+bin=dist/fps-bridge
+out=dist/fps-bridge-x86_64.AppImage
 [[ -x "$bin" ]] || { echo "build $bin first (scripts/build-linux.sh)" >&2; exit 1; }
 
 tool="${APPIMAGETOOL:-}"
 if [[ -z "$tool" ]]; then
-  cache="${XDG_CACHE_HOME:-$HOME/.cache}/doom-bridge"
+  cache="${XDG_CACHE_HOME:-$HOME/.cache}/fps-bridge"
   tool="$cache/appimagetool-$tool_version-x86_64.AppImage"
   if [[ ! -x "$tool" ]]; then
     mkdir -p "$cache"
@@ -32,13 +32,13 @@ if [[ -z "$tool" ]]; then
 fi
 
 rm -rf dist/AppDir && mkdir -p dist/AppDir/usr/bin
-cp "$bin" dist/AppDir/usr/bin/doom-bridge
-cp packaging/doom-bridge.desktop dist/AppDir/doom-bridge.desktop
-cp assets/logo.png dist/AppDir/doom-bridge.png
+cp "$bin" dist/AppDir/usr/bin/fps-bridge
+cp packaging/fps-bridge.desktop dist/AppDir/fps-bridge.desktop
+cp assets/logo.png dist/AppDir/fps-bridge.png
 cp assets/logo.png dist/AppDir/.DirIcon
 cat > dist/AppDir/AppRun <<'EOF'
 #!/bin/sh
-exec "$(dirname "$(readlink -f "$0")")/usr/bin/doom-bridge" "$@"
+exec "$(dirname "$(readlink -f "$0")")/usr/bin/fps-bridge" "$@"
 EOF
 chmod +x dist/AppDir/AppRun
 # appimagetool is itself an AppImage; extract-and-run avoids needing FUSE.

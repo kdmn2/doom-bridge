@@ -1,4 +1,4 @@
-module doom-bridge
+module fps-bridge
 
 go 1.26.0
 

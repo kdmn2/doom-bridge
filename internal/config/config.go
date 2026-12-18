@@ -1,4 +1,4 @@
-// Package config loads and saves doom-bridge's own settings.
+// Package config loads and saves fps-bridge's own settings.
 package config
 
 import (
@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"doom-bridge/internal/couchdoom"
-	"doom-bridge/internal/fsutil"
-	"doom-bridge/internal/quake"
+	"fps-bridge/internal/couchdoom"
+	"fps-bridge/internal/fsutil"
+	"fps-bridge/internal/quake"
 )
 
 type Config struct {
@@ -104,7 +104,7 @@ func (c Config) QuakePort() *quake.Port {
 	return first
 }
 
-// Port is a source port doom-bridge knows about: found on this device or added by hand.
+// Port is a source port fps-bridge knows about: found on this device or added by hand.
 type Port struct {
 	Name      string `json:"name"`
 	Path      string `json:"path"`
@@ -116,7 +116,7 @@ type Port struct {
 	Compat    string `json:"compat"`     // compatibility mode number; empty keeps the preset's own
 }
 
-// Launch holds launch settings applied to the launcher files doom-bridge writes. A zero or
+// Launch holds launch settings applied to the launcher files fps-bridge writes. A zero or
 // empty value means "leave what is already there"; a ticked box forces the option on.
 type Launch struct {
 	Prefix       string `json:"prefix"` // command put in front of the port, e.g. "gamemoderun"
@@ -147,7 +147,7 @@ func ParseEnv(text string) map[string]string {
 	return out
 }
 
-// StandalonePath is the presets file doom-bridge keeps itself.
+// StandalonePath is the presets file fps-bridge keeps itself.
 func (c Config) StandalonePath() string {
 	return filepath.Join(c.LibraryDir, "launchers", "doom-bridge.json")
 }
@@ -168,15 +168,35 @@ func DefaultPath() string {
 	if err != nil {
 		dir = filepath.Join(fsutil.Home(), ".config")
 	}
-	return filepath.Join(dir, "doom-bridge", "config.json")
+	return filepath.Join(dir, "fps-bridge", "config.json")
 }
 
-// DataDir is where doom-bridge keeps its own state.
+// MigrateLegacyDirs moves the config and state folders used before the rename from doom-bridge to
+// fps-bridge (~/.config/doom-bridge, ~/.local/share/doom-bridge) to their new names, unless the new
+// folders already exist. It returns what it moved, for logging.
+func MigrateLegacyDirs() (moved []string) {
+	newCfg := filepath.Dir(DefaultPath())
+	pairs := [][2]string{
+		{filepath.Join(filepath.Dir(newCfg), "doom-bridge"), newCfg},
+		{filepath.Join(filepath.Dir(DataDir()), "doom-bridge"), DataDir()},
+	}
+	for _, p := range pairs {
+		if !fsutil.Exists(p[0]) || fsutil.Exists(p[1]) {
+			continue
+		}
+		if err := os.Rename(p[0], p[1]); err == nil {
+			moved = append(moved, p[0]+" -> "+p[1])
+		}
+	}
+	return moved
+}
+
+// DataDir is where fps-bridge keeps its own state.
 func DataDir() string {
 	if d := os.Getenv("XDG_DATA_HOME"); d != "" {
-		return filepath.Join(d, "doom-bridge")
+		return filepath.Join(d, "fps-bridge")
 	}
-	return filepath.Join(fsutil.Home(), ".local", "share", "doom-bridge")
+	return filepath.Join(fsutil.Home(), ".local", "share", "fps-bridge")
 }
 
 // Load reads path; a missing file yields defaults.
@@ -209,7 +229,10 @@ func (c *Config) ApplyDefaults() {
 	home := fsutil.Home()
 	c.ServerURL = strings.TrimRight(strings.TrimSpace(c.ServerURL), "/")
 	if c.LibraryDir == "" {
-		c.LibraryDir = filepath.Join(home, "Games", "doom-bridge")
+		c.LibraryDir = filepath.Join(home, "Games", "fps-bridge")
+		if legacy := filepath.Join(home, "Games", "doom-bridge"); fsutil.Exists(legacy) && !fsutil.Exists(c.LibraryDir) {
+			c.LibraryDir = legacy // downloads made before the rename stay where they are
+		}
 	}
 	c.SavesToken = strings.TrimSpace(c.SavesToken)
 	c.DeviceID = Slug(c.DeviceID)
@@ -224,7 +247,7 @@ func (c *Config) ApplyDefaults() {
 		c.Listen = "127.0.0.1:8765"
 	}
 	if c.Section == "" {
-		c.Section = "Doom Bridge"
+		c.Section = "FPS Bridge"
 	}
 	c.Game = ParseGame(c.Game)
 	c.Quake.BaseDir = strings.TrimSpace(c.Quake.BaseDir)

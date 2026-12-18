@@ -1,4 +1,4 @@
-// Package state remembers what doom-bridge installed so it can update and clean up.
+// Package state remembers what fps-bridge installed so it can update and clean up.
 package state
 
 import (
@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"doom-bridge/internal/fsutil"
+	"fps-bridge/internal/fsutil"
 )
 
 // Package is one synced package: its preset and the files it brought.
@@ -41,7 +41,7 @@ type QuakePackage struct {
 type State struct {
 	Saves    map[string]SaveBase `json:"saves,omitempty"` // by "scope|path"
 	Selected []string            `json:"selected_collections"`
-	Groups   []string            `json:"groups,omitempty"` // separator titles doom-bridge owns in options.json
+	Groups   []string            `json:"groups,omitempty"` // separator titles fps-bridge owns in options.json
 	Packages map[string]Package  `json:"packages"`         // by packageId
 	// Quake mode keeps its own choice of collections and its own installs.
 	QuakeSelected []string                `json:"quake_selected_collections,omitempty"`

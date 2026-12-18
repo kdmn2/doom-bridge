@@ -1,5 +1,5 @@
-// Package dwm is a minimal read-only client for the Doom WAD Manager /api/v1.
-package dwm
+// Package bmm is a minimal read-only client for the Boomer Map Manager /api/v1.
+package bmm
 
 import (
 	"context"

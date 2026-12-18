@@ -21,11 +21,17 @@ import (
 	"sort"
 	"strings"
 
-	"doom-bridge/internal/fsutil"
+	"fps-bridge/internal/fsutil"
 )
 
 // Marker is the file in each gamedir the bridge created.
-const Marker = ".doom-bridge-install.json"
+const Marker = ".fps-bridge-install.json"
+
+// LegacyMarker is the marker name used before the rename from doom-bridge. It is still read, and
+// replaced by Marker the next time the bridge writes the gamedir.
+const LegacyMarker = ".doom-bridge-install.json"
+
+func isMarker(rel string) bool { return rel == Marker || rel == LegacyMarker }
 
 // MaxTotal caps the unpacked size of one package (all of its zips together).
 var MaxTotal int64 = 16 << 30
@@ -96,6 +102,9 @@ func readMarker(target string) (*marker, bool, error) {
 		return nil, true, fmt.Errorf("%s exists and is not a folder; it was not created by the bridge", target)
 	}
 	data, err := os.ReadFile(filepath.Join(target, Marker))
+	if errors.Is(err, os.ErrNotExist) {
+		data, err = os.ReadFile(filepath.Join(target, LegacyMarker))
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, true, fmt.Errorf("%s already exists and was not created by the bridge; rename or remove it to let the bridge install there", target)
 	}
@@ -186,7 +195,7 @@ func Install(basedir, gamedir string, srcs []Source, o Options) ([]string, error
 				return nil
 			}
 			rel = filepath.ToSlash(rel)
-			if rel != Marker && !ours[rel] {
+			if !isMarker(rel) && !ours[rel] {
 				keep = append(keep, rel)
 			}
 			return nil
@@ -298,7 +307,7 @@ func extractZip(s Source, stage string, budget *int64, installed map[string]stri
 			rel = name[len(root)+1:]
 		}
 		rel = path.Clean(rel)
-		if rel == "." || rel == "" || rel == Marker {
+		if rel == "." || rel == "" || isMarker(rel) {
 			continue
 		}
 		if s.InstallDir != "" {
@@ -368,7 +377,7 @@ func Remove(basedir, gamedir, packageID string) (kept []string, err error) {
 	}
 	for _, rel := range m.Files {
 		n, err := entryPath(rel)
-		if err != nil || n == Marker {
+		if err != nil || isMarker(n) {
 			continue
 		}
 		os.Remove(filepath.Join(target, filepath.FromSlash(path.Clean(n))))
@@ -381,7 +390,7 @@ func Remove(basedir, gamedir, packageID string) (kept []string, err error) {
 		}
 		if d.IsDir() && p != target {
 			dirs = append(dirs, p)
-		} else if !d.IsDir() && d.Name() != Marker {
+		} else if !d.IsDir() && !isMarker(d.Name()) {
 			rel, _ := filepath.Rel(target, p)
 			kept = append(kept, filepath.ToSlash(rel))
 		}
@@ -390,6 +399,7 @@ func Remove(basedir, gamedir, packageID string) (kept []string, err error) {
 	for i := len(dirs) - 1; i >= 0; i-- {
 		os.Remove(dirs[i]) // fails, harmlessly, when not empty
 	}
+	os.Remove(filepath.Join(target, LegacyMarker))
 	if len(kept) == 0 {
 		os.Remove(filepath.Join(target, Marker))
 		return nil, os.Remove(target)

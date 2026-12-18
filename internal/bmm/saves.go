@@ -1,4 +1,4 @@
-package dwm
+package bmm
 
 import (
 	"bytes"

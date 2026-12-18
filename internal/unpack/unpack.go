@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"doom-bridge/internal/fsutil"
+	"fps-bridge/internal/fsutil"
 )
 
 const maxMember = 4 << 30 // 4 GiB per extracted file

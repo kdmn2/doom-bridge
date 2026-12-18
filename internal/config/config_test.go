@@ -44,3 +44,28 @@ func TestSaveDir(t *testing.T) {
 		t.Errorf("no port: %s", got)
 	}
 }
+
+func TestMigrateLegacyDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+	oldCfg := filepath.Join(home, ".config", "doom-bridge")
+	oldData := filepath.Join(home, ".local", "share", "doom-bridge")
+	os.MkdirAll(oldCfg, 0o700)
+	os.MkdirAll(oldData, 0o755)
+	os.WriteFile(filepath.Join(oldCfg, "config.json"), []byte(`{"serverUrl":"http://x"}`), 0o600)
+
+	if moved := MigrateLegacyDirs(); len(moved) != 2 {
+		t.Fatalf("moved = %v", moved)
+	}
+	if _, err := os.Stat(DefaultPath()); err != nil {
+		t.Fatalf("config not at %s: %v", DefaultPath(), err)
+	}
+	if _, err := os.Stat(DataDir()); err != nil {
+		t.Fatal(err)
+	}
+	if moved := MigrateLegacyDirs(); len(moved) != 0 {
+		t.Fatalf("second run moved %v", moved)
+	}
+}

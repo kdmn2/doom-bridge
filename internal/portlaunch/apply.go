@@ -4,13 +4,13 @@ import (
 	"strconv"
 	"strings"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/runner"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/runner"
 )
 
 // Apply writes the launch settings of cfg, and those of one port, into doc. Settings that are
 // empty or zero are skipped, so whatever the document already has stays. port may be nil.
-// owned are the separator titles of doom-bridge's presets (used where options are per preset).
+// owned are the separator titles of fps-bridge's presets (used where options are per preset).
 func Apply(doc *runner.Doc, cfg config.Config, port *config.Port, owned []string) {
 	l := cfg.Launch
 	if l.Prefix != "" {

@@ -25,14 +25,14 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/couchdoom"
-	"doom-bridge/internal/ctl"
-	"doom-bridge/internal/dwm"
-	"doom-bridge/internal/runner"
-	"doom-bridge/internal/savesync"
-	"doom-bridge/internal/standalone"
-	"doom-bridge/internal/update"
+	"fps-bridge/internal/bmm"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/couchdoom"
+	"fps-bridge/internal/ctl"
+	"fps-bridge/internal/runner"
+	"fps-bridge/internal/savesync"
+	"fps-bridge/internal/standalone"
+	"fps-bridge/internal/update"
 )
 
 type screen int
@@ -61,7 +61,7 @@ type ui struct {
 	th    *material.Theme
 	scale float32
 
-	fixedScale bool // DOOM_BRIDGE_SCALE is set: do not follow the window size
+	fixedScale bool // FPS_BRIDGE_SCALE is set: do not follow the window size
 	uiPercent  int  // the player's adjustment of the automatic scale
 	screen     screen
 	game       string // config.GameDoom or config.GameQuake
@@ -73,7 +73,7 @@ type ui struct {
 	gen        int // bumped on each reload, so a late answer for the other mode is dropped
 
 	// collections
-	cols      []dwm.Collection
+	cols      []bmm.Collection
 	checks    map[string]*widget.Bool
 	colsErr   string
 	loading   bool
@@ -139,7 +139,7 @@ type ui struct {
 // Run opens the window and blocks until it is closed.
 func Run(c *ctl.Controller) {
 	u := &ui{c: c, checks: map[string]*widget.Bool{}, scale: 1.25}
-	if v, err := strconv.ParseFloat(os.Getenv("DOOM_BRIDGE_SCALE"), 32); err == nil && v > 0.3 && v < 5 {
+	if v, err := strconv.ParseFloat(scaleEnv(), 32); err == nil && v > 0.3 && v < 5 {
 		u.scale, u.fixedScale = float32(v), true
 	}
 	u.uiPercent = c.Config().UIPercent
@@ -179,7 +179,7 @@ func Run(c *ctl.Controller) {
 
 	go func() {
 		u.w = new(app.Window)
-		u.w.Option(app.Title("Doom Bridge"), app.Size(unit.Dp(1280), unit.Dp(800)))
+		u.w.Option(app.Title("FPS Bridge"), app.Size(unit.Dp(1280), unit.Dp(800)))
 		c.OnChange = func() { u.w.Invalidate() }
 		u.checkUpdate()
 		if cfg0 := c.Config(); cfg0.AutoSyncSaves && cfg0.ServerURL != "" && cfg0.SavesToken != "" {
@@ -467,7 +467,7 @@ func (u *ui) reload() {
 	}()
 }
 
-func (u *ui) apply(gen int, cols []dwm.Collection, err error, sel map[string]bool) {
+func (u *ui) apply(gen int, cols []bmm.Collection, err error, sel map[string]bool) {
 	pending <- func() {
 		if gen != u.gen {
 			return // the mode changed meanwhile; a newer reload is on its way
@@ -723,7 +723,7 @@ func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.logo(gtx, 40) }),
 				layout.Rigid(layout.Spacer{Width: u.dp(10)}.Layout),
-				layout.Rigid(u.label("Doom Bridge", u.theme.heading, 26)),
+				layout.Rigid(u.label("FPS Bridge", u.theme.heading, 26)),
 				layout.Rigid(layout.Spacer{Width: u.dp(16)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.modeSwitch(gtx, job.Running) }),
 				layout.Flexed(1, layout.Spacer{}.Layout),
@@ -957,7 +957,7 @@ func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
 	}
 	rows = append(rows[:at], append([]layout.Widget{scan}, rows[at:]...)...)
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		cb := material.CheckBox(u.th, &u.autoSaves, "Sync saves automatically when Doom Bridge opens (needs the saves token)")
+		cb := material.CheckBox(u.th, &u.autoSaves, "Sync saves automatically when FPS Bridge opens (needs the saves token)")
 		cb.TextSize = unit.Sp(16 * u.scale)
 		cb.Size = u.dp(28)
 		return cb.Layout(gtx)
@@ -1072,7 +1072,7 @@ func (u *ui) editorRow(gtx layout.Context, label, hint string, ed *widget.Editor
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// openProgram runs couch-doom and comes back to Doom Bridge when it closes. This process is
+// openProgram runs couch-doom and comes back to FPS Bridge when it closes. This process is
 // replaced by a shell that waits for couch-doom and then starts the bridge again, so Game Mode
 // (which tracks this process) stays with it, and the new window checks the saves afresh.
 func openProgram(path string) error {
@@ -1135,4 +1135,12 @@ func handOver(args []string) error {
 	run := append(append([]string{}, again...), args...)
 	script := quote(run) + "; exec " + quote(again)
 	return syscall.Exec("/bin/sh", []string{"sh", "-c", script}, os.Environ())
+}
+
+// scaleEnv is FPS_BRIDGE_SCALE, or DOOM_BRIDGE_SCALE as set before the rename to fps-bridge.
+func scaleEnv() string {
+	if v := os.Getenv("FPS_BRIDGE_SCALE"); v != "" {
+		return v
+	}
+	return os.Getenv("DOOM_BRIDGE_SCALE")
 }

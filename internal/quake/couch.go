@@ -5,8 +5,8 @@ import (
 	"regexp"
 	"strings"
 
-	"doom-bridge/internal/fsutil"
-	"doom-bridge/internal/runner"
+	"fps-bridge/internal/fsutil"
+	"fps-bridge/internal/runner"
 )
 
 // couchQuakeName matches couch-quake's program: the pip script (couch-quake), the PyInstaller

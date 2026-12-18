@@ -11,16 +11,16 @@ import (
 	"strings"
 	"sync"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/couchdoom"
-	"doom-bridge/internal/dwm"
-	"doom-bridge/internal/fsutil"
-	"doom-bridge/internal/portlaunch"
-	"doom-bridge/internal/runner"
-	"doom-bridge/internal/savesync"
-	"doom-bridge/internal/standalone"
-	"doom-bridge/internal/state"
-	"doom-bridge/internal/syncer"
+	"fps-bridge/internal/bmm"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/couchdoom"
+	"fps-bridge/internal/fsutil"
+	"fps-bridge/internal/portlaunch"
+	"fps-bridge/internal/runner"
+	"fps-bridge/internal/savesync"
+	"fps-bridge/internal/standalone"
+	"fps-bridge/internal/state"
+	"fps-bridge/internal/syncer"
 )
 
 // Job is a snapshot of the current or last sync.
@@ -86,12 +86,12 @@ func (c *Controller) SetGame(game string) error {
 
 // Collections lists the server's collections for the current mode, each with the packages of
 // that game that can be downloaded.
-func (c *Controller) Collections(ctx context.Context) ([]dwm.Collection, error) {
+func (c *Controller) Collections(ctx context.Context) ([]bmm.Collection, error) {
 	cfg := c.Config()
 	if cfg.ServerURL == "" || cfg.Token == "" {
 		return nil, errors.New("set the server URL and token in Settings first")
 	}
-	cl := dwm.New(cfg.ServerURL, cfg.Token)
+	cl := bmm.New(cfg.ServerURL, cfg.Token)
 	cols, err := cl.Collections(ctx)
 	if err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func (c *Controller) Collections(ctx context.Context) ([]dwm.Collection, error) 
 
 // filterCollections keeps each collection's packages of game (by family) and drops collections
 // that only hold the other game's packages. Empty collections are listed in Doom mode only.
-func filterCollections(cols []dwm.Collection, released map[string]string, game string) []dwm.Collection {
+func filterCollections(cols []bmm.Collection, released map[string]string, game string) []bmm.Collection {
 	out := cols[:0:0]
 	for _, col := range cols {
 		kept := col.PackageIDs[:0:0]
@@ -189,7 +189,7 @@ func (c *Controller) Start(selected []string, deleteFiles bool) error {
 	go func() {
 		defer cancel()
 		deps := syncer.Deps{
-			Cfg: &cfg, Client: dwm.New(cfg.ServerURL, cfg.Token), State: st, DeleteFiles: deleteFiles,
+			Cfg: &cfg, Client: bmm.New(cfg.ServerURL, cfg.Token), State: st, DeleteFiles: deleteFiles,
 			LocateCouchDoom: func() (string, string) {
 				return couchdoom.Locate(fsutil.Home(), filepath.SplitList(os.Getenv("PATH")))
 			},
@@ -216,12 +216,12 @@ func (c *Controller) Start(selected []string, deleteFiles bool) error {
 }
 
 // SaveDevices lists the devices that have saves on the server.
-func (c *Controller) SaveDevices(ctx context.Context) ([]dwm.SaveDevice, error) {
+func (c *Controller) SaveDevices(ctx context.Context) ([]bmm.SaveDevice, error) {
 	cfg := c.Config()
 	if cfg.ServerURL == "" || cfg.SavesToken == "" {
 		return nil, errors.New("set the server URL and the saves token in Settings first")
 	}
-	return dwm.NewSaves(cfg.ServerURL, cfg.SavesToken).Devices(ctx)
+	return bmm.NewSaves(cfg.ServerURL, cfg.SavesToken).Devices(ctx)
 }
 
 // CheckSaves reports, without changing anything, what a saves sync would do. It returns ok=false
@@ -237,7 +237,7 @@ func (c *Controller) CheckSaves(ctx context.Context) (p savesync.Pending, ok boo
 	if err != nil {
 		return p, true, err
 	}
-	p, err = savesync.Check(ctx, savesync.Deps{Cfg: &cfg, API: dwm.NewSaves(cfg.ServerURL, cfg.SavesToken), State: st})
+	p, err = savesync.Check(ctx, savesync.Deps{Cfg: &cfg, API: bmm.NewSaves(cfg.ServerURL, cfg.SavesToken), State: st})
 	return p, true, err
 }
 
@@ -295,7 +295,7 @@ func (c *Controller) StartSaves(pullFrom string) error {
 	go func() {
 		defer cancel()
 		deps := savesync.Deps{
-			Cfg: &cfg, API: dwm.NewSaves(cfg.ServerURL, cfg.SavesToken), State: st,
+			Cfg: &cfg, API: bmm.NewSaves(cfg.ServerURL, cfg.SavesToken), State: st,
 			Log: func(m string) { c.mutate(func(j *Job) { j.Log = append(j.Log, m) }) },
 		}
 		var res *savesync.Result
@@ -339,7 +339,7 @@ func (c *Controller) UpdateLauncherEntries() (portlaunch.Result, error) {
 		return portlaunch.Result{}, err
 	}
 	owned := append(append([]string{}, st.Groups...), cfg.Section)
-	// The base file is doom-bridge's own: bring its settings up to date too.
+	// The base file is fps-bridge's own: bring its settings up to date too.
 	name := ""
 	if id, err := doc.PickEngine(cfg.Engine); err == nil {
 		for _, e := range doc.Engines() {
@@ -371,7 +371,7 @@ func (c *Controller) AddPort(path string) error {
 }
 
 // ImportFromDoomRunner copies the ports, IWAD folder and presets of DoomRunnerPlus's options
-// file into doom-bridge's own settings and presets file.
+// file into fps-bridge's own settings and presets file.
 func (c *Controller) ImportFromDoomRunner() error {
 	cfg, err := standalone.Import(c.Config())
 	if err != nil {

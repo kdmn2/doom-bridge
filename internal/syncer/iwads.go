@@ -4,8 +4,8 @@ import (
 	"os"
 	"strings"
 
-	"doom-bridge/internal/fetch"
-	"doom-bridge/internal/runner"
+	"fps-bridge/internal/fetch"
+	"fps-bridge/internal/runner"
 )
 
 // iwadIndex finds a local IWAD by SHA-256, hashing DoomRunnerPlus's IWADs once per sync.

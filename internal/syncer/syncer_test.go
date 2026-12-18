@@ -14,10 +14,10 @@ import (
 	"strings"
 	"testing"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/dwm"
-	"doom-bridge/internal/runner"
-	"doom-bridge/internal/state"
+	"fps-bridge/internal/bmm"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/runner"
+	"fps-bridge/internal/state"
 )
 
 func zipOf(files map[string]string) []byte {
@@ -135,7 +135,7 @@ func setup(t *testing.T) (Deps, *fake, string) {
 	cfg := &config.Config{ServerURL: srv.URL, Token: "tok", LibraryDir: lib, IWADDir: filepath.Dir(iwadPath), Ports: []config.Port{{Name: "UZDoom", Path: exe, Family: "ZDoom"}}, CouchDoomStateDir: desc}
 	cfg.ApplyDefaults()
 	st, _ := state.Load(filepath.Join(dir, "data"))
-	d := Deps{Cfg: cfg, Client: dwm.New(srv.URL, "tok"), State: st}
+	d := Deps{Cfg: cfg, Client: bmm.New(srv.URL, "tok"), State: st}
 	return d, f, dir
 }
 

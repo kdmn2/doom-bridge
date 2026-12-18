@@ -39,14 +39,14 @@ func TestDeckOptionsFile(t *testing.T) {
 	}
 	p := NewPreset("X", "9517432F", "/i/DOOM2.WAD", []string{"/m/x.wad"}, []string{"/m/y.deh"}, false)
 	doc.FillStorage(p)
-	doc.InheritDefaults([]string{"Doom Bridge"}, p)
+	doc.InheritDefaults([]string{"FPS Bridge"}, p)
 	if p["compatibility_options"] != nil || p["gameplay_options"] != nil {
 		t.Fatal("options are global in this file and must not be written per preset")
 	}
 	if p["use_gamescope"] != true {
 		t.Fatal("gamescope setting not inherited from the user's presets")
 	}
-	doc.ReplaceBlock("Doom Bridge", []map[string]any{p})
+	doc.ReplaceBlock("FPS Bridge", []map[string]any{p})
 	if err := doc.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -66,8 +66,8 @@ func TestDeckOptionsFile(t *testing.T) {
 	if out.Presets[0]["name"] != "Default" || out.Presets[1]["name"] != "Default - clone" {
 		t.Fatal("user presets reordered")
 	}
-	doc.ReplaceBlock("Doom Bridge", nil)
-	if names := doc.BlockNames("Doom Bridge"); len(names) != 0 {
+	doc.ReplaceBlock("FPS Bridge", nil)
+	if names := doc.BlockNames("FPS Bridge"); len(names) != 0 {
 		t.Fatalf("block not emptied: %v", names)
 	}
 }
@@ -126,7 +126,7 @@ func TestReplaceGroups(t *testing.T) {
 		t.Fatalf("second pass %v %v", titles, doc.BlockNames("best"))
 	}
 	titles = doc.ReplaceGroups(nil, []Group{{"more", []map[string]any{a}}})
-	if titles[0] != "more (Doom Bridge)" {
+	if titles[0] != "more (FPS Bridge)" {
 		t.Fatalf("collision %v", titles)
 	}
 }

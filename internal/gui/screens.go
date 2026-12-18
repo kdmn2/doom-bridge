@@ -10,8 +10,8 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/runner"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/runner"
 )
 
 // portUI is the editable state of one source port on the Source ports screen.
@@ -339,7 +339,7 @@ func (u *ui) portsView(gtx layout.Context) layout.Dimensions {
 func (u *ui) launchView(gtx layout.Context) layout.Dimensions {
 	rows := []layout.Widget{
 		u.label("Launch settings", u.theme.heading, 26),
-		u.label(fmt.Sprintf("Applied to the launcher files doom-bridge writes. Empty or unticked means: keep what is already there."), muted, 14),
+		u.label(fmt.Sprintf("Applied to the launcher files fps-bridge writes. Empty or unticked means: keep what is already there."), muted, 14),
 		u.editor("Launch prefix (command put in front of the port)", "gamemoderun", &u.lPrefix),
 		u.editor("Extra arguments for every launch", "", &u.lArgs),
 		u.editor("Environment for every launch (KEY=VALUE KEY2=VALUE2)", "", &u.lEnv),

@@ -1,33 +1,45 @@
-<p align="center"><img src="assets/logo.png" alt="doom-bridge logo" width="96" height="96"></p>
+<p align="center"><img src="assets/logo.png" alt="fps-bridge logo" width="96" height="96"></p>
 
-# doom-bridge
+# fps-bridge
 
 Small companion app for the Steam Deck. It pulls the collections you choose from a
-[Doom WAD Manager](https://github.com/kdmn2/doom-wad-manager) server and registers each map as a
+[Boomer Map Manager](https://github.com/kdmn2/boomer-map-manager) server and registers each map as a
 couch-doom preset, so [couch-doom](https://github.com/KrisEnigma/couch-doom) lists
 it. Nothing in couch-doom or the server is modified.
 
 ```
-Doom WAD Manager  --/api/v1 (read-only)-->  doom-bridge  --writes-->  launchers/*.json  -->  couch-doom
+Boomer Map Manager  --/api/v1 (read-only)-->  fps-bridge  --writes-->  launchers/*.json  -->  couch-doom
                                                   |                    descriptions.json
-                                                  +--downloads--> ~/Games/doom-bridge/releases/<id>/
+                                                  +--downloads--> ~/Games/fps-bridge/releases/<id>/
 ```
+
+## Renamed from doom-bridge
+
+This app was called doom-bridge until version 2. On its first start, fps-bridge moves
+`~/.config/doom-bridge` to `~/.config/fps-bridge` and `~/.local/share/doom-bridge` to
+`~/.local/share/fps-bridge` (unless the new folders already exist). Downloads stay in
+`~/Games/doom-bridge` if that folder exists. Quake gamedirs installed under the old name (marker
+`.doom-bridge-install.json`) are still recognised; the next sync writes the new marker
+`.fps-bridge-install.json`. `DOOM_BRIDGE_SCALE` still works as a fallback for `FPS_BRIDGE_SCALE`.
+The couch-doom presets file keeps its name, `launchers/doom-bridge.json`, so couch-doom and your
+own presets in it are not disturbed. Releases also carry the binary and AppImage under the old
+asset names, so copies installed before the rename still update.
 
 ## Use
 
 ```bash
-scripts/build-linux.sh ./cmd/doom-bridge   # needs Docker; builds dist/doom-bridge for SteamOS (glibc 2.34+)
-./doom-bridge          # opens the window (add it to Steam as a non-Steam game for Game Mode)
-./doom-bridge web      # same screen as a local web page for a desktop browser
-./doom-bridge sync     # headless: re-sync the collections chosen last time
-./doom-bridge play     # headless: sync saves, run couch-doom, sync saves again
+scripts/build-linux.sh ./cmd/fps-bridge   # needs Docker; builds dist/fps-bridge for SteamOS (glibc 2.34+)
+./fps-bridge          # opens the window (add it to Steam as a non-Steam game for Game Mode)
+./fps-bridge web      # same screen as a local web page for a desktop browser
+./fps-bridge sync     # headless: re-sync the collections chosen last time
+./fps-bridge play     # headless: sync saves, run couch-doom, sync saves again
 ```
 
 First run: open **Settings** in the window and enter the server URL and the read-only API
 token. Then open **Source ports** and press Scan.
 
-Settings live in `~/.config/doom-bridge/config.json` (mode 0600, holds the token); sync
-state in `~/.local/share/doom-bridge/state.json`.
+Settings live in `~/.config/fps-bridge/config.json` (mode 0600, holds the token); sync
+state in `~/.local/share/fps-bridge/state.json`.
 
 ## Quake
 
@@ -37,18 +49,18 @@ settings screen opens, and what **Download / Sync** does. The last mode is remem
 take `--game doom|quake`; the default is Doom, so existing scripts keep working:
 
 ```bash
-./doom-bridge sync --game quake                  # re-sync the Quake collections chosen last time
-./doom-bridge saves --game quake                 # sync only Quake saves (plain "saves" syncs both games)
-./doom-bridge play --game quake --mod ad         # sync Quake saves, run the port on gamedir "ad", wait, sync again
-./doom-bridge play --game quake --mod ad --port vkquake   # the same with another configured port
-./doom-bridge play --game quake                  # couch-quake if found, else the port with no mod
+./fps-bridge sync --game quake                  # re-sync the Quake collections chosen last time
+./fps-bridge saves --game quake                 # sync only Quake saves (plain "saves" syncs both games)
+./fps-bridge play --game quake --mod ad         # sync Quake saves, run the port on gamedir "ad", wait, sync again
+./fps-bridge play --game quake --mod ad --port vkquake   # the same with another configured port
+./fps-bridge play --game quake                  # couch-quake if found, else the port with no mod
 ```
 
 `--mod` takes an installed mod's gamedir, package id or title; `--port` a configured Quake port's name,
 label, Flatpak ID or program. Flags may come before or after the command. `play` needs no server: the
 gamedir, base game and start map of each installed mod are kept in the state file. couch-quake is looked for
 where couch-doom is (`~/Apps`, `~/Applications`, `~/Games`, `~/Documents`, `~/Downloads`, `~/.local/bin`,
-`~/Desktop`, PATH) as `couch-quake`, `CouchQuake` or an AppImage of either. `doom-bridge play` without
+`~/Desktop`, PATH) as `couch-quake`, `CouchQuake` or an AppImage of either. `fps-bridge play` without
 `--game` (or with `--game doom`) still runs couch-doom as before. For a Steam shortcut, use the launch option
 `play --game quake --mod <gamedir>`.
 
@@ -107,17 +119,17 @@ port runs.
 
 ## Updates
 
-On start the window checks the latest GitHub release of `kdmn2/doom-bridge`; if it is newer than
+On start the window checks the latest GitHub release of `kdmn2/fps-bridge`; if it is newer than
 the running build it shows a banner with **Update** / **Later**. Update downloads the
-`doom-bridge-linux-amd64` asset, verifies its SHA-256 against the release's digest, replaces the
-binary in place and restarts. A copy started from the AppImage (`doom-bridge-x86_64.AppImage`, attached
+`fps-bridge-linux-amd64` asset, verifies its SHA-256 against the release's digest, replaces the
+binary in place and restarts. A copy started from the AppImage (`fps-bridge-x86_64.AppImage`, attached
 to every release for double-click use) updates the AppImage file itself from the matching asset.
 Builds without a version (`dev`, the default) never check.
 Publish a version with `scripts/release.sh v1.2.3` (needs `gh` and Docker; the repo must be public).
 
 ## couch-doom and saves
 
-- doom-bridge looks for the couch-doom program (in `~/Apps`, `~/Games`, `~/Documents`,
+- fps-bridge looks for the couch-doom program (in `~/Apps`, `~/Games`, `~/Documents`,
   `~/.local/bin`, PATH) and, if found, shows **Open couch-doom**, which runs it and returns afterwards; it hands the window over to
   afterwards. A downloaded couch-doom build reads `descriptions.json` from a `state/` folder beside its
   program, so that folder is used automatically; a sync warns if the configured folder differs.
@@ -128,8 +140,8 @@ Publish a version with `scripts/release.sh v1.2.3` (needs `gh` and Docker; the r
 
 ## Saves sync
 
-Needs the server's saves API (set `DWM_SAVES_TOKEN_FILE` there; the token is shown on its API page).
-Put the token and this device's name in Settings, then use **Sync saves** or `doom-bridge saves`.
+Needs the server's saves API (set `BMM_SAVES_TOKEN_FILE` there; the token is shown on its API page).
+Put the token and this device's name in Settings, then use **Sync saves** or `fps-bridge saves`.
 
 - Syncs each package's save folder (per source port) and each port's `*.ini` / `*.cfg` config files.
 - Files are stored per device. A change on one side is copied to the other; **nothing is deleted** on
@@ -137,13 +149,13 @@ Put the token and this device's name in Settings, then use **Sync saves** or `do
 - If a file changed on both sides, your file is kept and the server's copy is saved beside it as
   `<name>.conflict-<device>-<time>`. Delete that copy to keep your file (it is then uploaded), or
   replace your file with it to take the server's.
-- **Pull** (or `doom-bridge saves pull <device>`) copies another device's files here; your own differing
+- **Pull** (or `fps-bridge saves pull <device>`) copies another device's files here; your own differing
   files are kept as `<name>.before-pull-<time>`.
 - Close the game before syncing; the bridge does not check whether a port is running.
 
 ## Source ports and couch-doom launchers
 
-doom-bridge no longer uses DoomRunnerPlus. It keeps its own presets file,
+fps-bridge no longer uses DoomRunnerPlus. It keeps its own presets file,
 `<download folder>/launchers/doom-bridge.json` (DoomRunner's format, which couch-doom reads), plus one
 file per source port, `<download folder>/launchers/<port>.json`, in which the synced presets launch with
 that port. All of them are listed in the `[added_launchers]` section of couch-doom's `state/settings.ini`
@@ -162,7 +174,7 @@ port. They are rebuilt at every sync. Close couch-doom first; it rewrites its se
   cheats, and audio switches. Empty or unticked means "keep what is already there". couch-doom
   ignores gamescope, fullscreen and vsync.
 - **One-time import** copies ports, IWAD folder and presets from a DoomRunnerPlus `options.json` (it must
-  store absolute paths). Your own presets stay in the file; doom-bridge only manages the presets it syncs.
+  store absolute paths). Your own presets stay in the file; fps-bridge only manages the presets it syncs.
 
 ## What a sync does
 
@@ -185,24 +197,24 @@ if you tick "also delete downloaded files".
 
 ## Layout
 
-`internal/dwm` API client, `internal/fetch` verified downloads, `internal/runner` options.json
+`internal/bmm` API client, `internal/fetch` verified downloads, `internal/runner` options.json
 editing, `internal/couchdoom` descriptions.json, `internal/syncer` the orchestration,
 `internal/ui` the local page, `internal/quake` Quake port and base-folder detection and launch arguments,
 `internal/quakeinstall` safe zip unpacking into gamedirs. Tests use a fake server: `go test ./...`.
 
 ## Playing with automatic saves sync
 
-In the window, **Open couch-doom** runs couch-doom and returns to Doom Bridge when you close it;
+In the window, **Open couch-doom** runs couch-doom and returns to FPS Bridge when you close it;
 the new window checks the saves again (and syncs them, if "Sync saves automatically" is ticked).
 
-Without the window, `doom-bridge play` syncs the saves, runs couch-doom, and syncs again after it
-closes. A failed sync never blocks the game. To start it from Steam, add `doom-bridge` as a
+Without the window, `fps-bridge play` syncs the saves, runs couch-doom, and syncs again after it
+closes. A failed sync never blocks the game. To start it from Steam, add `fps-bridge` as a
 non-Steam game with the launch option `play`, or use a script:
 
 ```sh
 #!/bin/sh
-# doom-play.sh: change the path to where doom-bridge lives
-exec "$HOME/Applications/doom-bridge-x86_64.AppImage" play
+# doom-play.sh: change the path to where fps-bridge lives
+exec "$HOME/Applications/fps-bridge-x86_64.AppImage" play
 ```
 
 Closing the game through Steam's "Exit game" stops the whole script, so the second sync does not
@@ -212,7 +224,7 @@ run then; quit from couch-doom's menu instead.
 
 The window's text and controls follow its size: 1280x800 (the Deck) is the reference, larger
 screens get proportionally larger controls. Adjust with "Interface size in %" in Settings, or set
-`DOOM_BRIDGE_SCALE` to a fixed factor. In Game Mode on an external screen, also set the game's
+`FPS_BRIDGE_SCALE` to a fixed factor. In Game Mode on an external screen, also set the game's
 resolution in Steam to "Native", otherwise Steam upscales a 1280x800 picture.
 
 ## Not yet verified
@@ -228,6 +240,6 @@ resolution in Steam to "Native", otherwise Steam upscales a 1280x800 picture.
 
 ### Safer, automatic saves sync
 
-- Saves are not synced while a configured source port is running (GUI and `doom-bridge saves`); close the game first.
-- Settings has "Sync saves automatically when Doom Bridge opens". Closing couch-doom brings the bridge back, which is when your latest saves go up.
+- Saves are not synced while a configured source port is running (GUI and `fps-bridge saves`); close the game first.
+- Settings has "Sync saves automatically when FPS Bridge opens". Closing couch-doom brings the bridge back, which is when your latest saves go up.
 - The main screen lists the devices on the server with their file counts and last upload time, to help choosing a device to pull from.

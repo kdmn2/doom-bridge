@@ -9,22 +9,22 @@ import (
 	"path/filepath"
 	"strings"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/couchdoom"
-	"doom-bridge/internal/dwm"
-	"doom-bridge/internal/fetch"
-	"doom-bridge/internal/fsutil"
-	"doom-bridge/internal/portlaunch"
-	"doom-bridge/internal/runner"
-	"doom-bridge/internal/standalone"
-	"doom-bridge/internal/state"
-	"doom-bridge/internal/unpack"
+	"fps-bridge/internal/bmm"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/couchdoom"
+	"fps-bridge/internal/fetch"
+	"fps-bridge/internal/fsutil"
+	"fps-bridge/internal/portlaunch"
+	"fps-bridge/internal/runner"
+	"fps-bridge/internal/standalone"
+	"fps-bridge/internal/state"
+	"fps-bridge/internal/unpack"
 )
 
 // Deps are the pieces a sync needs; tests replace the function fields.
 type Deps struct {
 	Cfg    *config.Config
-	Client *dwm.Client
+	Client *bmm.Client
 	State  *state.State
 	Log    func(string)
 	// LocateCouchDoom (optional) reports where a couch-doom install and its state folder are, to
@@ -42,10 +42,10 @@ type Result struct {
 }
 
 type plan struct {
-	pkg      *dwm.Package
-	manifest *dwm.Manifest
+	pkg      *bmm.Package
+	manifest *bmm.Manifest
 	iwadPath string
-	release  *dwm.Release // best effort; may be nil
+	release  *bmm.Release // best effort; may be nil
 }
 
 func (d *Deps) logf(format string, a ...any) {
@@ -88,7 +88,7 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 	tax, err := d.Client.Taxonomy(ctx)
 	if err != nil {
 		d.logf("Taxonomy unavailable (%v); descriptions will be plainer", err)
-		tax = &dwm.Taxonomy{}
+		tax = &bmm.Taxonomy{}
 	}
 
 	// Phase 1: resolve everything that needs only metadata.
@@ -260,7 +260,7 @@ func resolve(ctx context.Context, d Deps, doc *runner.Doc, iwads *iwadIndex, pac
 	if err != nil {
 		return nil, fmt.Errorf("package %s: %w", packageID, err)
 	}
-	if dwm.GameFamily(pkg.Family) != dwm.FamilyDoom {
+	if bmm.GameFamily(pkg.Family) != bmm.FamilyDoom {
 		return nil, errOtherFamily
 	}
 	releaseID, err := latestRelease(d, pkg)
@@ -271,7 +271,7 @@ func resolve(ctx context.Context, d Deps, doc *runner.Doc, iwads *iwadIndex, pac
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", pkg.Title, err)
 	}
-	if dwm.GameFamily(m.Family) != dwm.FamilyDoom {
+	if bmm.GameFamily(m.Family) != bmm.FamilyDoom {
 		return nil, errOtherFamily
 	}
 	if len(m.LoadOrder) == 0 {
@@ -317,7 +317,7 @@ func resolve(ctx context.Context, d Deps, doc *runner.Doc, iwads *iwadIndex, pac
 var errOtherFamily = errors.New("package of another game")
 
 // latestRelease picks the release a sync installs: the one marked latest, else the newest published.
-func latestRelease(d Deps, pkg *dwm.Package) (string, error) {
+func latestRelease(d Deps, pkg *bmm.Package) (string, error) {
 	switch {
 	case pkg.LatestReleaseID != nil && *pkg.LatestReleaseID != "":
 		return *pkg.LatestReleaseID, nil
@@ -340,7 +340,7 @@ func selectedPackages(ctx context.Context, d Deps, selected []string, warn func(
 	if err != nil {
 		return nil, nil, err
 	}
-	byID := map[string]dwm.Collection{}
+	byID := map[string]bmm.Collection{}
 	for _, c := range cols {
 		byID[c.CollectionID] = c
 	}
@@ -442,7 +442,7 @@ func install(ctx context.Context, d Deps, doc *runner.Doc, engine string, pl *pl
 	}, nil
 }
 
-func iwadName(i *dwm.Iwad) string {
+func iwadName(i *bmm.Iwad) string {
 	if i.GameID != "" {
 		return fsutil.SafeName(i.GameID) + ".wad"
 	}
@@ -450,7 +450,7 @@ func iwadName(i *dwm.Iwad) string {
 }
 
 // names turns taxonomy IDs into display names, dropping unknown IDs.
-func names(ids []string, table []dwm.Named) []string {
+func names(ids []string, table []bmm.Named) []string {
 	byID := map[string]string{}
 	for _, n := range table {
 		byID[n.ID] = n.Name
@@ -466,7 +466,7 @@ func names(ids []string, table []dwm.Named) []string {
 
 // describe builds the text couch-doom shows for a package: a few fact lines from the catalog,
 // then the description (or summary). couch-doom shows it as plain text.
-func describe(p *dwm.Package, rel *dwm.Release, tax *dwm.Taxonomy) couchdoom.Entry {
+func describe(p *bmm.Package, rel *bmm.Release, tax *bmm.Taxonomy) couchdoom.Entry {
 	var facts []string
 	if c := names(p.Categories, tax.Categories); len(c) > 0 {
 		facts = append(facts, "Category: "+strings.Join(c, ", "))

@@ -3,7 +3,7 @@ package gui
 import (
 	"image/color"
 
-	"doom-bridge/internal/config"
+	"fps-bridge/internal/config"
 )
 
 // theme is the window's colour set for one game. Doom: blood red and

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/quake"
-	"doom-bridge/internal/state"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/quake"
+	"fps-bridge/internal/state"
 )
 
 // fakeExe writes a script that records its arguments (one per line) in log.

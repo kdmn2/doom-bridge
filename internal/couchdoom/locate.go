@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"doom-bridge/internal/fsutil"
+	"fps-bridge/internal/fsutil"
 )
 
 var exeName = regexp.MustCompile(`^(couchdoom|couch-doom)$`)

@@ -11,16 +11,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"doom-bridge/internal/dwm"
-	"doom-bridge/internal/fsutil"
+	"fps-bridge/internal/bmm"
+	"fps-bridge/internal/fsutil"
 )
 
-// Source opens file bytes; *dwm.Client satisfies it.
+// Source opens file bytes; *bmm.Client satisfies it.
 type Source interface {
 	OpenFile(ctx context.Context, fileID string, offset int64) (io.ReadCloser, bool, error)
 }
 
-var _ Source = (*dwm.Client)(nil)
+var _ Source = (*bmm.Client)(nil)
 
 // File describes what must end up on disk.
 type File struct {

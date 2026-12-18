@@ -10,10 +10,10 @@ import (
 	"sort"
 	"strings"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/fsutil"
-	"doom-bridge/internal/quake"
-	"doom-bridge/internal/state"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/fsutil"
+	"fps-bridge/internal/quake"
+	"fps-bridge/internal/state"
 )
 
 // QuakeMod is one installed Quake package, as Play lists it.

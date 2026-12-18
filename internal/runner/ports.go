@@ -1,7 +1,7 @@
 package runner
 
 import (
-	"doom-bridge/internal/fsutil"
+	"fps-bridge/internal/fsutil"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// knownPort describes a source port doom-bridge can register in DoomRunnerPlus by itself.
+// knownPort describes a source port fps-bridge can register in DoomRunnerPlus by itself.
 // Entries marked unverified are best guesses for the family name and config folder.
 type knownPort struct {
 	Name   string         // engine name shown in DoomRunnerPlus

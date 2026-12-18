@@ -8,8 +8,8 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/ctl"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/ctl"
 )
 
 // quakeUI is the state of Quake mode's own screens: its settings and the Play list.
@@ -96,7 +96,7 @@ func (u *ui) loadQuakeMods() {
 	u.q.plainTo, _ = u.c.CheckQuakePlay("")
 }
 
-// playQuake runs the same flow as "doom-bridge --game quake play --mod <id>": sync saves, play,
+// playQuake runs the same flow as "fps-bridge --game quake play --mod <id>": sync saves, play,
 // sync saves, then this window comes back (see handOver). mod "" starts couch-quake or plain Quake.
 func (u *ui) playQuake(mod string) {
 	if _, err := u.c.CheckQuakePlay(mod); err != nil {

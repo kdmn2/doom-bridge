@@ -1,6 +1,6 @@
-// Package standalone lets doom-bridge keep its own presets file, so DoomRunnerPlus is not needed.
+// Package standalone lets fps-bridge keep its own presets file, so DoomRunnerPlus is not needed.
 //
-// The file is in DoomRunner's format (couch-doom reads it as a launcher). doom-bridge keeps its
+// The file is in DoomRunner's format (couch-doom reads it as a launcher). fps-bridge keeps its
 // engine list, IWAD folder and launch settings from its own configuration, and the presets it
 // syncs; any presets imported from DoomRunnerPlus stay as they were.
 package standalone
@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/fsutil"
-	"doom-bridge/internal/portlaunch"
-	"doom-bridge/internal/runner"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/fsutil"
+	"fps-bridge/internal/portlaunch"
+	"fps-bridge/internal/runner"
 )
 
 // Engines returns the configured ports that can be started, as DoomRunner engines.
@@ -33,7 +33,7 @@ func Engines(cfg config.Config) []runner.Engine {
 	return out
 }
 
-// Open returns the document presets are written to: doom-bridge's own file, created or
+// Open returns the document presets are written to: fps-bridge's own file, created or
 // refreshed from the configuration.
 func Open(cfg config.Config) (*runner.Doc, error) {
 	path := cfg.StandalonePath()
@@ -60,7 +60,7 @@ func Open(cfg config.Config) (*runner.Doc, error) {
 	return doc, nil
 }
 
-// Import copies DoomRunnerPlus's options file to doom-bridge's own file (once; an existing one
+// Import copies DoomRunnerPlus's options file to fps-bridge's own file (once; an existing one
 // is kept) and returns a configuration that has the ports and IWAD folder it contained.
 // Ports already configured keep their settings.
 func Import(cfg config.Config) (config.Config, error) {

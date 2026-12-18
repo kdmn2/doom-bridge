@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/ctl"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/ctl"
 	"net/http"
 	"net/http/httptest"
 	"strings"

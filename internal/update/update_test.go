@@ -53,7 +53,7 @@ func TestCheckAndApply(t *testing.T) {
 	if err != nil || rel == nil || rel.Tag != "v1.2.0" {
 		t.Fatalf("check: %v %v", rel, err)
 	}
-	exe := filepath.Join(t.TempDir(), "doom-bridge")
+	exe := filepath.Join(t.TempDir(), "fps-bridge")
 	os.WriteFile(exe, []byte("old"), 0o755)
 	if err := apply(context.Background(), srv.Client(), rel, exe, nil); err != nil {
 		t.Fatal(err)
@@ -70,13 +70,13 @@ func TestCheckAndApply(t *testing.T) {
 	if b, _ := os.ReadFile(exe); string(b) != "old" {
 		t.Fatalf("exe replaced despite bad checksum: %q", b)
 	}
-	if m, _ := filepath.Glob(filepath.Join(filepath.Dir(exe), ".doom-bridge-update-*")); len(m) != 0 {
+	if m, _ := filepath.Glob(filepath.Join(filepath.Dir(exe), ".fps-bridge-update-*")); len(m) != 0 {
 		t.Fatalf("temp files left: %v", m)
 	}
 }
 
 func TestAppImageCopyUpdatesFromTheAppImageAsset(t *testing.T) {
-	img := filepath.Join(t.TempDir(), "Doom-Bridge.AppImage")
+	img := filepath.Join(t.TempDir(), "FPS-Bridge.AppImage")
 	os.WriteFile(img, []byte("old"), 0o755)
 	t.Setenv("APPIMAGE", img)
 	var srv *httptest.Server

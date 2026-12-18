@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/dwm"
-	"doom-bridge/internal/quake"
-	"doom-bridge/internal/state"
+	"fps-bridge/internal/bmm"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/quake"
+	"fps-bridge/internal/state"
 )
 
 // fakeServer mimics the server's version rules for several devices.
@@ -26,15 +26,15 @@ type fakeFile struct {
 
 func newFake() *fakeServer { return &fakeServer{files: map[string]*fakeFile{}} }
 
-func (f *fakeServer) List(_ context.Context, device string) ([]dwm.SaveItem, error) {
-	var out []dwm.SaveItem
+func (f *fakeServer) List(_ context.Context, device string) ([]bmm.SaveItem, error) {
+	var out []bmm.SaveItem
 	for k, v := range f.files {
 		dev, rest, _ := strings.Cut(k, "|")
 		if dev != device {
 			continue
 		}
 		scope, path, _ := strings.Cut(rest, "|")
-		out = append(out, dwm.SaveItem{Scope: scope, Path: path, SHA256: hashBytes(v.data), Version: v.version, ModifiedAt: time.Now().UTC().Format(time.RFC3339)})
+		out = append(out, bmm.SaveItem{Scope: scope, Path: path, SHA256: hashBytes(v.data), Version: v.version, ModifiedAt: time.Now().UTC().Format(time.RFC3339)})
 	}
 	return out, nil
 }
@@ -42,7 +42,7 @@ func (f *fakeServer) Get(_ context.Context, device, scope, path string) ([]byte,
 	if v, ok := f.files[device+"|"+scope+"|"+path]; ok {
 		return v.data, nil
 	}
-	return nil, &dwm.APIError{Status: 404}
+	return nil, &bmm.APIError{Status: 404}
 }
 func (f *fakeServer) Put(_ context.Context, device, scope, path string, data []byte, _ time.Time, ifVersion int64) (int64, error) {
 	k := device + "|" + scope + "|" + path
@@ -55,7 +55,7 @@ func (f *fakeServer) Put(_ context.Context, device, scope, path string, data []b
 		cur.data, cur.version = data, cur.version+1
 		return cur.version, nil
 	}
-	return 0, dwm.ErrPrecondition
+	return 0, bmm.ErrPrecondition
 }
 
 func setup(t *testing.T, device string) (Deps, string) {

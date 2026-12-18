@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"doom-bridge/internal/fetch"
-	"doom-bridge/internal/fsutil"
+	"fps-bridge/internal/fetch"
+	"fps-bridge/internal/fsutil"
 )
 
 // findCI returns the entry of dir whose name matches name ignoring case, or "". Original Steam

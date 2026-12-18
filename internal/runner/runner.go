@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"doom-bridge/internal/fsutil"
+	"fps-bridge/internal/fsutil"
 )
 
 type Doc struct {
@@ -341,7 +341,7 @@ type Group struct {
 
 // ReplaceGroups removes every block whose separator title is in owned (the separator and
 // the presets under it), then appends one block per non-empty group at the end. A group
-// whose title matches a separator the user owns (not in owned) gets " (Doom Bridge)"
+// whose title matches a separator the user owns (not in owned) gets " (FPS Bridge)"
 // appended so the user's own presets are never replaced. It returns the titles written.
 func (d *Doc) ReplaceGroups(owned []string, groups []Group) []string {
 	own := map[string]bool{}
@@ -373,10 +373,10 @@ func (d *Doc) ReplaceGroups(owned []string, groups []Group) []string {
 		}
 		title := strings.TrimSpace(g.Title)
 		if title == "" {
-			title = "Doom Bridge"
+			title = "FPS Bridge"
 		}
 		for taken[title] {
-			title += " (Doom Bridge)"
+			title += " (FPS Bridge)"
 		}
 		taken[title] = true
 		titles = append(titles, title)

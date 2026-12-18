@@ -4,12 +4,12 @@ import (
 	"strings"
 	"testing"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/dwm"
+	"fps-bridge/internal/bmm"
+	"fps-bridge/internal/config"
 )
 
 func TestFilterCollections(t *testing.T) {
-	cols := []dwm.Collection{
+	cols := []bmm.Collection{
 		{CollectionID: "doom", PackageIDs: []string{"d1", "d2", "unreleased"}},
 		{CollectionID: "quake", PackageIDs: []string{"q1"}},
 		{CollectionID: "mixed", PackageIDs: []string{"d1", "q1", "q2"}},

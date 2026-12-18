@@ -1,7 +1,7 @@
 // Package portlaunch gives couch-doom one launcher entry per source port.
 //
 // For every engine in DoomRunnerPlus it writes <library>/launchers/<engine>.json, a copy
-// of the main options.json whose doom-bridge presets launch with that engine, and lists the
+// of the main options.json whose fps-bridge presets launch with that engine, and lists the
 // copies in couch-doom's "Choose launcher" menu. Picking an entry there picks the source port.
 package portlaunch
 
@@ -12,10 +12,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"doom-bridge/internal/config"
-	"doom-bridge/internal/couchdoom"
-	"doom-bridge/internal/fsutil"
-	"doom-bridge/internal/runner"
+	"fps-bridge/internal/config"
+	"fps-bridge/internal/couchdoom"
+	"fps-bridge/internal/fsutil"
+	"fps-bridge/internal/runner"
 )
 
 // Result says what Update did.
@@ -37,7 +37,7 @@ func Update(doc *runner.Doc, cfg config.Config, ownedTitles []string) (Result, e
 	root := filepath.Join(libraryDir, "launchers")
 	var paths []string
 	want := map[string]bool{}
-	// doom-bridge's own presets file lives in the same folder and is listed too.
+	// fps-bridge's own presets file lives in the same folder and is listed too.
 	paths = append(paths, cfg.StandalonePath())
 	want[strings.ToLower(filepath.Base(cfg.StandalonePath()))] = true
 	for _, e := range doc.Engines() {
