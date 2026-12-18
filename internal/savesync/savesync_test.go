@@ -259,3 +259,39 @@ func TestCheckReportsDirectionWithoutChangingAnything(t *testing.T) {
 		t.Fatal("Check changed a local file")
 	}
 }
+
+func TestQuakeSavesInGamedir(t *testing.T) {
+	srv := newFake()
+	d, root := setup(t, "steamdeck")
+	d.API = srv
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	base := filepath.Join(root, "quake")
+	d.State.Quake = map[string]state.QuakePackage{"q1": {Title: "AD", BaseDir: base, Gamedir: "ad", Files: []string{"pak0.pak"}}}
+	write(t, filepath.Join(base, "ad", "s0.sav"), "quick")
+	write(t, filepath.Join(base, "ad", "pak0.pak"), "not a save")
+	write(t, filepath.Join(base, "ad", "config.cfg"), "not synced")
+	write(t, filepath.Join(base, "ad", "maps", "deep.sav"), "only top level")
+	write(t, filepath.Join(root, "home", ".ironwail", "ad", "s1.sav"), "ironwail user dir")
+
+	res, err := Sync(context.Background(), d)
+	if err != nil || res.Uploaded != 2 {
+		t.Fatalf("%+v %v %v", res, err, srv.files)
+	}
+	for _, k := range []string{"steamdeck|package/q1|quake/s0.sav", "steamdeck|package/q1|ironwail/s1.sav"} {
+		if _, ok := srv.files[k]; !ok {
+			t.Fatalf("missing %s in %v", k, srv.files)
+		}
+	}
+	// A save from the server lands in the gamedir; anything else under the scope does not.
+	srv.files["steamdeck|package/q1|quake/s2.sav"] = &fakeFile{[]byte("other device"), 1}
+	srv.files["steamdeck|package/q1|quake/progs.dat"] = &fakeFile{[]byte("evil"), 1}
+	if _, err := Sync(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, filepath.Join(base, "ad", "s2.sav")) != "other device" {
+		t.Fatal("save not downloaded")
+	}
+	if _, err := os.Stat(filepath.Join(base, "ad", "progs.dat")); err == nil {
+		t.Fatal("non-save file written into the gamedir")
+	}
+}

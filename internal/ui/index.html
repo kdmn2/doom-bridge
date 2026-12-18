@@ -26,12 +26,18 @@
   details { margin-top:24px; } summary { min-height:44px; display:flex; align-items:center; cursor:pointer; }
   input[type=text], input[type=password] { width:100%; min-height:44px; font:inherit; padding:0 12px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
   .field { margin-bottom:12px; } .field span { display:block; margin-bottom:4px; }
+  .modes { display:flex; gap:6px; margin-bottom:12px; } .modes button[aria-pressed=true] { background:var(--acc); color:var(--acc-fg); border-color:var(--acc); font-weight:600; }
+  body:not(.quake) .q, body.quake .d { display:none; }
 </style>
 </head>
 <body>
 <main>
   <h1>Doom Bridge</h1>
-  <div class="mut">Pick the collections to keep on this Deck, then sync.</div>
+  <div class="modes" role="group" aria-label="Game">
+    <button id="mode-doom" data-game="doom">Doom</button>
+    <button id="mode-quake" data-game="quake">Quake</button>
+  </div>
+  <div class="mut">Pick the collections to keep on this Deck, then sync.<span class="q"> Quake mods are installed into the Quake base folder, one folder each.</span></div>
 
   <h2>Collections</h2>
   <div id="cols" class="mut">Loading…</div>
@@ -40,7 +46,7 @@
     <button id="none">Select none</button>
     <button id="reload">Reload list</button>
   </div>
-  <label class="mut"><input type="checkbox" id="del"> Also delete downloaded files of maps that are no longer selected</label>
+  <label class="mut"><input type="checkbox" id="del"> <span class="d">Also delete downloaded files of maps that are no longer selected</span><span class="q">Also remove mods that are no longer selected (their saves are kept)</span></label>
 
   <div class="toolbar">
     <button id="sync" class="primary">Download / Sync</button>
@@ -54,17 +60,31 @@
     <summary><strong>Settings</strong></summary>
     <div class="field"><span>Server URL</span><input type="text" id="server_url" placeholder="http://192.168.1.10:8080"></div>
     <div class="field"><span>API token <span class="mut" id="tokhint"></span></span><input type="password" id="token" autocomplete="off"></div>
-    <div class="field"><span>Engine for new presets <span class="mut">(name as in DoomRunnerPlus; blank = automatic, prefers a ZDoom-family engine)</span></span><input type="text" id="engine" placeholder="uzdoom"></div>
-    <div class="field"><span>IWAD when a map names none <span class="mut">(file name; blank = DOOM2.WAD)</span></span><input type="text" id="default_iwad" placeholder="DOOM2.WAD"></div>
+    <div class="field q"><span>Quake base folder <span class="mut">(the folder with id1/pak0.pak)</span></span><input type="text" id="quake_basedir" list="basedirs"><datalist id="basedirs"></datalist></div>
+    <div class="field q"><span>Quake source port for Play <span class="mut">(blank = first usable)</span></span><select id="quake_port"></select>
+      <button id="qscan" type="button">Find Quake ports</button> <span id="qscanmsg" class="mut"></span></div>
+    <div class="field q"><span>Extra arguments for every Quake launch</span><input type="text" id="quake_args"></div>
+    <div class="field d"><span>Engine for new presets <span class="mut">(name as in DoomRunnerPlus; blank = automatic, prefers a ZDoom-family engine)</span></span><input type="text" id="engine" placeholder="uzdoom"></div>
+    <div class="field d"><span>IWAD when a map names none <span class="mut">(file name; blank = DOOM2.WAD)</span></span><input type="text" id="default_iwad" placeholder="DOOM2.WAD"></div>
     <div class="field"><span>Download folder</span><input type="text" id="library_dir"></div>
-    <div class="field"><span>DoomRunnerPlus options.json</span><input type="text" id="options_path"></div>
-    <div class="field"><span>couch-doom state folder</span><input type="text" id="couchdoom_state_dir"></div>
+    <div class="field d"><span>DoomRunnerPlus options.json</span><input type="text" id="options_path"></div>
+    <div class="field d"><span>couch-doom state folder</span><input type="text" id="couchdoom_state_dir"></div>
     <button id="save">Save settings</button> <span id="saved" class="ok"></span>
   </details>
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let selected = new Set(), cols = [], timer = null;
+let selected = new Set(), cols = [], timer = null, game = 'doom', running = false;
+const KEYS = ['server_url','engine','default_iwad','library_dir','options_path','couchdoom_state_dir','quake_basedir','quake_port','quake_args'];
+function setGame(g) {
+  game = g; document.body.classList.toggle('quake', g === 'quake');
+  for (const b of document.querySelectorAll('.modes button')) { b.setAttribute('aria-pressed', b.dataset.game === g); b.disabled = running; }
+}
+for (const b of document.querySelectorAll('.modes button')) b.onclick = async () => {
+  if (b.dataset.game === game) return;
+  try { const r = await api('/api/game', { game:b.dataset.game }); setGame(r.game); selected = new Set(r.selected || []); loadCols(); }
+  catch (e) { $('summary').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
 
 async function api(path, body) {
   const opt = body === undefined ? {} : { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) };
@@ -77,11 +97,11 @@ function fmt(n) { return n > 1e9 ? (n/1e9).toFixed(2)+' GB' : n > 1e6 ? (n/1e6).
 const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 function renderCols() {
-  if (!cols.length) { $('cols').innerHTML = 'No collections on the server yet.'; return; }
+  if (!cols.length) { $('cols').innerHTML = game === 'quake' ? 'No collections with Quake mods on the server yet.' : 'No collections on the server yet.'; return; }
   $('cols').className = '';
   $('cols').innerHTML = cols.map(c =>
     `<label class="row"><input type="checkbox" data-id="${esc(c.id)}" ${selected.has(c.id)?'checked':''}>
-     <span><strong>${esc(c.name)}</strong> <span class="mut">· ${c.count} map${c.count==1?'':'s'}</span>
+     <span><strong>${esc(c.name)}</strong> <span class="mut">· ${c.count} ${game==='quake'?'mod':'map'}${c.count==1?'':'s'}</span>
      ${c.description ? `<br><span class="mut">${esc(c.description)}</span>` : ''}</span></label>`).join('');
   document.querySelectorAll('#cols input').forEach(i => i.onchange = () => { i.checked ? selected.add(i.dataset.id) : selected.delete(i.dataset.id); });
 }
@@ -91,7 +111,7 @@ async function loadCols() {
   catch (e) { $('cols').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 }
 function showJob(job) {
-  const active = job.running;
+  const active = job.running; running = active; setGame(game);
   $('sync').disabled = active; $('cancel').hidden = !active;
   const show = active || job.finished;
   $('log').hidden = !show; $('barwrap').hidden = !show || !job.total;
@@ -115,16 +135,24 @@ $('cancel').onclick = () => api('/api/cancel', {});
 $('all').onclick = () => { cols.forEach(c => selected.add(c.id)); renderCols(); };
 $('none').onclick = () => { selected.clear(); renderCols(); };
 $('reload').onclick = loadCols;
+$('qscan').onclick = async () => {
+  try { const r = await api('/api/quake/scan', {}); $('qscanmsg').textContent = r.added.length ? 'Added: ' + r.added.join(', ') : 'No new Quake ports found.'; init(false); }
+  catch (e) { $('qscanmsg').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
 $('save').onclick = async () => {
-  const body = {}; for (const k of ['server_url','token','engine','default_iwad','library_dir','options_path','couchdoom_state_dir']) body[k] = $(k).value;
+  const body = {}; for (const k of ['token', ...KEYS]) body[k] = $(k).value;
   try { await api('/api/config', body); $('token').value=''; $('saved').textContent='Saved'; setTimeout(()=>$('saved').textContent='',2000); loadCols(); init(false); }
   catch (e) { $('saved').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 };
 async function init(first) {
   const st = await api('/api/state');
-  for (const k of ['server_url','engine','default_iwad','library_dir','options_path','couchdoom_state_dir']) $(k).value = st.config[k] || '';
+  $('basedirs').innerHTML = (st.quake.basedirs || []).map(d => `<option value="${esc(d)}">`).join('');
+  $('quake_port').innerHTML = '<option value="">Automatic</option>' + (st.quake.ports || []).map(p =>
+    `<option value="${esc(p.label)}">${esc(p.label)}${p.problem ? ' (not usable)' : ''}</option>`).join('');
+  for (const k of KEYS) $(k).value = st.config[k] || '';
   $('tokhint').textContent = st.config.token_set ? '(saved; leave blank to keep)' : '';
   if (first) {
+    setGame(st.game);
     selected = new Set(st.selected || []);
     if (!st.config.server_url || !st.config.token_set) $('settings').open = true;
     showJob(st.job); if (st.job.running) startPolling();

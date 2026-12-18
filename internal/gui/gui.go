@@ -42,6 +42,8 @@ const (
 	screenSettings
 	screenPorts
 	screenLaunch
+	screenQuakeSettings
+	screenQuakePlay
 )
 
 type field struct {
@@ -62,6 +64,12 @@ type ui struct {
 	fixedScale bool // DOOM_BRIDGE_SCALE is set: do not follow the window size
 	uiPercent  int  // the player's adjustment of the automatic scale
 	screen     screen
+	game       string // config.GameDoom or config.GameQuake
+	doomBtn    widget.Clickable
+	quakeBtn   widget.Clickable
+	playNav    widget.Clickable
+	q          quakeUI
+	gen        int // bumped on each reload, so a late answer for the other mode is dropped
 
 	// collections
 	cols      []dwm.Collection
@@ -134,6 +142,7 @@ func Run(c *ctl.Controller) {
 		u.scale, u.fixedScale = float32(v), true
 	}
 	u.uiPercent = c.Config().UIPercent
+	u.game = config.ParseGame(c.Config().Game)
 	u.colList.Axis = layout.Vertical
 	u.setList.Axis = layout.Vertical
 	u.portList.Axis = layout.Vertical
@@ -444,9 +453,8 @@ func (u *ui) detectEngines() {
 }
 
 func (u *ui) reload() {
-	if u.loading {
-		return
-	}
+	u.gen++
+	gen := u.gen
 	u.loading, u.colsErr = true, ""
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -457,12 +465,15 @@ func (u *ui) reload() {
 			sel[id] = true
 		}
 		// Applied on the UI goroutine's next frame via the shared fields; guarded by Invalidate order.
-		u.apply(cols, err, sel)
+		u.apply(gen, cols, err, sel)
 	}()
 }
 
-func (u *ui) apply(cols []dwm.Collection, err error, sel map[string]bool) {
+func (u *ui) apply(gen int, cols []dwm.Collection, err error, sel map[string]bool) {
 	pending <- func() {
+		if gen != u.gen {
+			return // the mode changed meanwhile; a newer reload is on its way
+		}
 		u.loading = false
 		if err != nil {
 			u.colsErr = err.Error()
@@ -533,6 +544,10 @@ func (u *ui) loop() error {
 					return u.portsView(gtx)
 				case screenLaunch:
 					return u.launchView(gtx)
+				case screenQuakeSettings:
+					return u.quakeSettingsView(gtx)
+				case screenQuakePlay:
+					return u.quakePlayView(gtx)
 				}
 				return u.mainView(gtx)
 			})
@@ -543,10 +558,15 @@ func (u *ui) loop() error {
 
 func (u *ui) handle(gtx layout.Context) {
 	u.handleScreens(gtx)
+	u.handleQuake(gtx)
 	for u.settings.Clicked(gtx) {
 		u.loadSettings()
 		u.setStatus = ""
 		u.screen = screenSettings
+		if u.quake() {
+			u.loadQuakeSettings()
+			u.screen = screenQuakeSettings
+		}
 	}
 	for u.backBtn.Clicked(gtx) {
 		u.screen = screenMain
@@ -705,12 +725,20 @@ func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.logo(gtx, 40) }),
 				layout.Rigid(layout.Spacer{Width: u.dp(10)}.Layout),
-				layout.Flexed(1, u.label("Doom Bridge", u.th.Palette.Fg, 26)),
+				layout.Rigid(u.label("Doom Bridge", u.th.Palette.Fg, 26)),
+				layout.Rigid(layout.Spacer{Width: u.dp(16)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.modeSwitch(gtx, job.Running) }),
+				layout.Flexed(1, layout.Spacer{}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.button(gtx, &u.settings, "Settings", false, !job.Running)
 				}),
 				layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if u.quake() {
+						return layout.Inset{Right: u.dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return u.button(gtx, &u.playNav, "Play…", false, !job.Running)
+						})
+					}
 					if p := u.c.Config().CouchDoomPath; p == "" || !fileExists(p) {
 						return layout.Dimensions{}
 					}
@@ -746,7 +774,11 @@ func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
 		}),
 		layout.Rigid(gap),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			cb := material.CheckBox(u.th, &u.delFiles, "Also delete downloaded files of maps no longer selected")
+			text := "Also delete downloaded files of maps no longer selected"
+			if u.quake() {
+				text = "Also remove mods no longer selected (their saves are kept)"
+			}
+			cb := material.CheckBox(u.th, &u.delFiles, text)
 			cb.TextSize = unit.Sp(15 * u.scale)
 			cb.Size = u.dp(28)
 			return cb.Layout(gtx)
@@ -817,7 +849,11 @@ func (u *ui) statusLine(job ctl.Job) layout.Widget {
 	case job.Error != "":
 		return u.label(job.Error, red, 15)
 	case job.Finished:
-		return u.label(fmt.Sprintf("Done: %d synced, %d skipped. In couch-doom use Refresh list.", job.Synced, job.Skipped), green, 16)
+		hint := "In couch-doom use Refresh list."
+		if u.quake() {
+			hint = "Mods are in " + u.c.Config().Quake.BaseDir + "; press Play…"
+		}
+		return u.label(fmt.Sprintf("Done: %d synced, %d skipped. %s", job.Synced, job.Skipped, hint), green, 16)
 	}
 	return func(layout.Context) layout.Dimensions { return layout.Dimensions{} }
 }
@@ -858,6 +894,9 @@ func (u *ui) collectionList(gtx layout.Context, busy bool) layout.Dimensions {
 	case u.colsErr != "":
 		return u.label(u.colsErr, red, 16)(gtx)
 	case len(u.cols) == 0:
+		if u.quake() {
+			return u.label("No collections with Quake mods on the server yet.", muted, 16)(gtx)
+		}
 		return u.label("No collections on the server yet.", muted, 16)(gtx)
 	}
 	if busy {
@@ -871,7 +910,11 @@ func (u *ui) collectionList(gtx layout.Context, busy bool) layout.Dimensions {
 			plural = ""
 		}
 		return layout.Inset{Bottom: u.dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			cb := material.CheckBox(u.th, b, fmt.Sprintf("%s  ·  %d map%s", col.Name, len(col.PackageIDs), plural))
+			noun := "map"
+			if u.quake() {
+				noun = "mod"
+			}
+			cb := material.CheckBox(u.th, b, fmt.Sprintf("%s  ·  %d %s%s", col.Name, len(col.PackageIDs), noun, plural))
 			cb.TextSize = unit.Sp(19 * u.scale)
 			cb.Size = u.dp(34)
 			return layout.Inset{Top: u.dp(4), Bottom: u.dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

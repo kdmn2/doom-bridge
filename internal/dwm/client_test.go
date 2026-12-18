@@ -67,3 +67,49 @@ func TestRetryAfterParsing(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+func TestDecodesFamilyFields(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/releases/rq/manifest":
+			w.Write([]byte(`{"rootReleaseId":"rq","family":"quake","quake":{"gamedir":"ad","startMap":"start"},
+				"iwad":{"gameId":"quake","commercial":true,"trustedSha256":["aa"]},
+				"loadOrder":[{"position":0,"releaseId":"rq","fileId":"f","name":"ad.zip","role":"mod","size":1,"sha256":"x","archiveRoot":"ad"}]}`))
+		case "/api/v1/releases/rd/manifest": // an older server: no family at all
+			w.Write([]byte(`{"rootReleaseId":"rd","loadOrder":[{"position":0,"name":"a.wad","role":"pwad"}]}`))
+		case "/api/v1/packages":
+			if r.URL.Query().Get("family") != "quake" {
+				t.Errorf("family filter not sent: %s", r.URL.RawQuery)
+			}
+			// The filter is re-applied locally, so an old server ignoring it is harmless.
+			w.Write([]byte(`{"items":[{"packageId":"q","family":"quake","latestReleaseId":"r1"},
+				{"packageId":"d","latestReleaseId":"r2"},{"packageId":"n","family":"quake","latestReleaseId":null}],"nextCursor":null}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "tok")
+	m, err := c.Manifest(context.Background(), "rq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if GameFamily(m.Family) != FamilyQuake || m.Quake == nil || m.Quake.Gamedir != "ad" || m.Quake.StartMap != "start" ||
+		m.LoadOrder[0].ArchiveRoot == nil || *m.LoadOrder[0].ArchiveRoot != "ad" {
+		t.Fatalf("quake manifest decoded as %+v", m)
+	}
+	m, err = c.Manifest(context.Background(), "rd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if GameFamily(m.Family) != FamilyDoom || m.Quake != nil || m.LoadOrder[0].ArchiveRoot != nil {
+		t.Fatalf("doom manifest decoded as %+v", m)
+	}
+	ids, err := c.ReleasedPackageIDs(context.Background(), FamilyQuake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids["q"] != FamilyQuake {
+		t.Fatalf("ids = %v", ids)
+	}
+}

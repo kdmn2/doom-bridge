@@ -10,6 +10,7 @@ import (
 
 	"doom-bridge/internal/couchdoom"
 	"doom-bridge/internal/fsutil"
+	"doom-bridge/internal/quake"
 )
 
 type Config struct {
@@ -32,6 +33,49 @@ type Config struct {
 	Engine            string `json:"engine"`         // engine name or id for new presets; empty = automatic
 	Listen            string `json:"listen"`         // local UI address
 	Section           string `json:"preset_section"` // separator title that owns bridge presets
+	Game              string `json:"game"`           // mode shown last: "doom" (default) or "quake"
+	Quake             Quake  `json:"quake"`          // Quake mode's own settings
+}
+
+// Quake holds Quake mode's settings, kept apart from Doom's.
+type Quake struct {
+	BaseDir string       `json:"basedir"` // Quake base folder: the one holding id1/pak0.pak; mods are installed beside id1
+	Port    string       `json:"port"`    // name of the port Play uses; empty = the first usable one
+	Args    string       `json:"args"`    // extra command line for every Quake launch
+	Ports   []quake.Port `json:"ports"`   // Quake ports found on this device or added by hand
+}
+
+// Game modes.
+const (
+	GameDoom  = "doom"
+	GameQuake = "quake"
+)
+
+// ParseGame normalises a mode name; anything but "quake" is Doom.
+func ParseGame(s string) string {
+	if strings.EqualFold(strings.TrimSpace(s), GameQuake) {
+		return GameQuake
+	}
+	return GameDoom
+}
+
+// QuakePort returns the port Play uses: the chosen one if it is usable, else the first usable
+// one (they are kept in order of preference). Nil if there is none.
+func (c Config) QuakePort() *quake.Port {
+	var first *quake.Port
+	for i := range c.Quake.Ports {
+		p := &c.Quake.Ports[i]
+		if p.Problem() != "" {
+			continue
+		}
+		if c.Quake.Port != "" && strings.EqualFold(p.Name, c.Quake.Port) || c.Quake.Port == p.Label() {
+			return p
+		}
+		if first == nil {
+			first = p
+		}
+	}
+	return first
 }
 
 // Port is a source port doom-bridge knows about: found on this device or added by hand.
@@ -155,6 +199,16 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.Section == "" {
 		c.Section = "Doom Bridge"
+	}
+	c.Game = ParseGame(c.Game)
+	c.Quake.BaseDir = strings.TrimSpace(c.Quake.BaseDir)
+	if c.Quake.BaseDir == "~" || strings.HasPrefix(c.Quake.BaseDir, "~/") {
+		c.Quake.BaseDir = filepath.Join(home, strings.TrimPrefix(c.Quake.BaseDir, "~"))
+	}
+	if c.Quake.BaseDir == "" {
+		if found := quake.FindBaseDirs(home); len(found) > 0 {
+			c.Quake.BaseDir = found[0]
+		}
 	}
 	if c.OptionsPath == "" {
 		for _, p := range []string{

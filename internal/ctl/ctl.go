@@ -76,7 +76,16 @@ func (c *Controller) Update(fn func(*config.Config)) error {
 	return nil
 }
 
-// Collections lists the server's collections.
+// Game returns the mode shown: config.GameDoom or config.GameQuake.
+func (c *Controller) Game() string { return config.ParseGame(c.Config().Game) }
+
+// SetGame switches between Doom and Quake mode and remembers the choice.
+func (c *Controller) SetGame(game string) error {
+	return c.Update(func(n *config.Config) { n.Game = config.ParseGame(game) })
+}
+
+// Collections lists the server's collections for the current mode, each with the packages of
+// that game that can be downloaded.
 func (c *Controller) Collections(ctx context.Context) ([]dwm.Collection, error) {
 	cfg := c.Config()
 	if cfg.ServerURL == "" || cfg.Token == "" {
@@ -87,26 +96,48 @@ func (c *Controller) Collections(ctx context.Context) ([]dwm.Collection, error) 
 	if err != nil {
 		return nil, err
 	}
-	// Count only maps that have a published release, since the others cannot be downloaded.
-	if released, err := cl.ReleasedPackageIDs(ctx); err == nil {
-		for i := range cols {
-			kept := cols[i].PackageIDs[:0:0]
-			for _, id := range cols[i].PackageIDs {
-				if released[id] {
-					kept = append(kept, id)
-				}
-			}
-			cols[i].PackageIDs = kept
-		}
+	// Count only packages of this game that have a published release, since the others cannot be
+	// downloaded here.
+	released, err := cl.ReleasedPackageIDs(ctx, "")
+	if err != nil {
+		return cols, nil
 	}
-	return cols, nil
+	return filterCollections(cols, released, config.ParseGame(cfg.Game)), nil
 }
 
-// Selected returns the collection IDs chosen at the last sync.
+// filterCollections keeps each collection's packages of game (by family) and drops collections
+// that only hold the other game's packages. Empty collections are listed in Doom mode only.
+func filterCollections(cols []dwm.Collection, released map[string]string, game string) []dwm.Collection {
+	out := cols[:0:0]
+	for _, col := range cols {
+		kept := col.PackageIDs[:0:0]
+		other := 0
+		for _, id := range col.PackageIDs {
+			switch f, ok := released[id]; {
+			case !ok:
+			case f == game:
+				kept = append(kept, id)
+			default:
+				other++
+			}
+		}
+		if len(kept) == 0 && (other > 0 || game == config.GameQuake) {
+			continue
+		}
+		col.PackageIDs = kept
+		out = append(out, col)
+	}
+	return out
+}
+
+// Selected returns the collection IDs chosen at the last sync of the current mode.
 func (c *Controller) Selected() []string {
 	st, err := state.Load(config.DataDir())
 	if err != nil {
 		return nil
+	}
+	if c.Game() == config.GameQuake {
+		return st.QuakeSelected
 	}
 	return st.Selected
 }
@@ -166,7 +197,11 @@ func (c *Controller) Start(selected []string, deleteFiles bool) error {
 			Progress: func(n int64) { c.mutate(func(j *Job) { j.Done += n }) },
 			Total:    func(n int64) { c.mutate(func(j *Job) { j.Total = n }) },
 		}
-		res, err := syncer.Sync(ctx, deps, selected)
+		sync := syncer.Sync
+		if config.ParseGame(cfg.Game) == config.GameQuake {
+			sync = syncer.SyncQuake
+		}
+		res, err := sync(ctx, deps, selected)
 		c.mutate(func(j *Job) {
 			j.Running, j.Finished = false, true
 			if res != nil {
@@ -209,6 +244,11 @@ func (c *Controller) CheckSaves(ctx context.Context) (p savesync.Pending, ok boo
 // RunningPort returns the name of a configured source port that is running right now, or "".
 // Saves are not synced while one is, because its files may be half written.
 func RunningPort(cfg config.Config) string {
+	for _, p := range cfg.Quake.Ports {
+		if n := p.ProcessName(); n != "" && runner.ProcessRunning(n) {
+			return p.Name
+		}
+	}
 	for _, p := range cfg.Ports {
 		name := strings.ToLower(filepath.Base(p.Path))
 		if name == "." || name == "" {

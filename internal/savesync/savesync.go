@@ -57,8 +57,8 @@ func (d Deps) logf(format string, a ...any) {
 type target struct {
 	scope  string
 	root   string
-	prefix string // added in front of the file's path inside root
-	config bool   // true: only top-level *.ini and *.cfg files
+	prefix string   // added in front of the file's path inside root
+	exts   []string // when set: only top-level files with these endings
 }
 
 // targets maps the configured source ports and synced packages onto local folders.
@@ -85,7 +85,7 @@ func targets(cfg *config.Config, st *state.State) []target {
 		}
 		if p.ConfigDir != "" {
 			root := expand(p.ConfigDir)
-			add(target{scope: "engine/" + key, root: root, config: true})
+			add(target{scope: "engine/" + key, root: root, exts: configExts})
 			if cfg.SharedSaves {
 				add(target{scope: "engine/" + key, root: filepath.Join(root, "savegames"), prefix: "savegames/"})
 			}
@@ -95,6 +95,51 @@ func targets(cfg *config.Config, st *state.State) []target {
 		}
 		for _, id := range pkgIDs {
 			add(target{scope: "package/" + id, root: cfg.SaveDir(id, p.Name), prefix: key + "/"})
+		}
+	}
+	for _, t := range quakeTargets(st, fsutil.Home()) {
+		add(t)
+	}
+	return out
+}
+
+var (
+	configExts = []string{".ini", ".cfg"}
+	quakeExts  = []string{".sav"}
+)
+
+func hasExt(name string, exts []string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	for _, e := range exts {
+		if ext == e {
+			return true
+		}
+	}
+	return false
+}
+
+// quakeTargets maps each installed Quake package's saved games onto its package scope: the
+// *.sav files in its gamedir, and those in Ironwail's per-user folder ~/.ironwail/<gamedir> when
+// that exists. Quake config files are not synced.
+func quakeTargets(st *state.State, home string) []target {
+	var ids []string
+	for id := range st.Quake {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var out []target
+	for _, id := range ids {
+		p := st.Quake[id]
+		if p.BaseDir == "" || p.Gamedir == "" {
+			continue
+		}
+		gd := filepath.Join(p.BaseDir, p.Gamedir)
+		if fsutil.Exists(gd) {
+			out = append(out, target{scope: "package/" + id, root: gd, prefix: "quake/", exts: quakeExts})
+		}
+		user := filepath.Join(home, ".ironwail", p.Gamedir)
+		if filepath.Clean(user) != filepath.Clean(gd) && fsutil.Exists(user) {
+			out = append(out, target{scope: "package/" + id, root: user, prefix: "ironwail/", exts: quakeExts})
 		}
 	}
 	return out
@@ -157,7 +202,7 @@ func scan(t target) []localFile {
 			return nil
 		}
 		if e.IsDir() {
-			if skipName(e.Name()) || t.config {
+			if skipName(e.Name()) || t.exts != nil {
 				return filepath.SkipDir
 			}
 			return nil
@@ -165,11 +210,8 @@ func scan(t target) []localFile {
 		if !e.Type().IsRegular() || skipName(e.Name()) {
 			return nil
 		}
-		if t.config {
-			ext := strings.ToLower(filepath.Ext(e.Name()))
-			if ext != ".ini" && ext != ".cfg" {
-				return nil
-			}
+		if t.exts != nil && !hasExt(e.Name(), t.exts) {
+			return nil
 		}
 		info, err := e.Info()
 		if err != nil || info.Size() > maxFileBytes {
@@ -199,7 +241,7 @@ func resolve(ts []target, scope, path string) string {
 			continue
 		}
 		rest := strings.TrimPrefix(path, t.prefix)
-		if t.config && strings.Contains(rest, "/") {
+		if t.exts != nil && (strings.Contains(rest, "/") || !hasExt(rest, t.exts)) {
 			continue
 		}
 		abs := filepath.Join(t.root, filepath.FromSlash(rest))

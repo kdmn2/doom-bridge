@@ -26,16 +26,31 @@ type SaveBase struct {
 	ConflictFile string `json:"conflict_file,omitempty"` // where that copy is
 }
 
+// QuakePackage is one Quake package installed as a gamedir in the Quake base folder.
+type QuakePackage struct {
+	Title     string   `json:"title"`
+	ReleaseID string   `json:"release_id"`
+	BaseDir   string   `json:"basedir"`             // Quake base folder it was installed into
+	Gamedir   string   `json:"gamedir"`             // folder below BaseDir
+	BaseGame  string   `json:"base_game,omitempty"` // base game slug: quake, hipnotic, rogue
+	StartMap  string   `json:"start_map,omitempty"`
+	Files     []string `json:"files"` // installed files, slash-separated, relative to the gamedir
+	Dirs      []string `json:"dirs"`  // download cache folders used by this package
+}
+
 type State struct {
 	Saves    map[string]SaveBase `json:"saves,omitempty"` // by "scope|path"
 	Selected []string            `json:"selected_collections"`
 	Groups   []string            `json:"groups,omitempty"` // separator titles doom-bridge owns in options.json
 	Packages map[string]Package  `json:"packages"`         // by packageId
-	path     string
+	// Quake mode keeps its own choice of collections and its own installs.
+	QuakeSelected []string                `json:"quake_selected_collections,omitempty"`
+	Quake         map[string]QuakePackage `json:"quake_packages,omitempty"` // by packageId
+	path          string
 }
 
 func Load(dir string) (*State, error) {
-	s := &State{Packages: map[string]Package{}, path: filepath.Join(dir, "state.json")}
+	s := &State{Packages: map[string]Package{}, Quake: map[string]QuakePackage{}, path: filepath.Join(dir, "state.json")}
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -48,6 +63,9 @@ func Load(dir string) (*State, error) {
 	}
 	if s.Packages == nil {
 		s.Packages = map[string]Package{}
+	}
+	if s.Quake == nil {
+		s.Quake = map[string]QuakePackage{}
 	}
 	return s, nil
 }
