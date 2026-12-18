@@ -42,6 +42,8 @@ const (
 	screenSettings
 	screenPorts
 	screenLaunch
+	screenQuakeSettings
+	screenQuakePlay
 )
 
 type field struct {
@@ -62,6 +64,13 @@ type ui struct {
 	fixedScale bool // DOOM_BRIDGE_SCALE is set: do not follow the window size
 	uiPercent  int  // the player's adjustment of the automatic scale
 	screen     screen
+	game       string // config.GameDoom or config.GameQuake
+	theme      theme  // colours of the current game
+	doomBtn    widget.Clickable
+	quakeBtn   widget.Clickable
+	playNav    widget.Clickable
+	q          quakeUI
+	gen        int // bumped on each reload, so a late answer for the other mode is dropped
 
 	// collections
 	cols      []dwm.Collection
@@ -134,6 +143,7 @@ func Run(c *ctl.Controller) {
 		u.scale, u.fixedScale = float32(v), true
 	}
 	u.uiPercent = c.Config().UIPercent
+	u.game = config.ParseGame(c.Config().Game)
 	u.colList.Axis = layout.Vertical
 	u.setList.Axis = layout.Vertical
 	u.portList.Axis = layout.Vertical
@@ -142,10 +152,7 @@ func Run(c *ctl.Controller) {
 	u.logList.Axis = layout.Vertical
 	u.logList.ScrollToEnd = true // follow new lines until the user scrolls up
 	u.th = material.NewTheme()
-	u.th.Palette = material.Palette{
-		Bg: color.NRGBA{R: 0x17, G: 0x17, B: 0x1a, A: 0xff}, Fg: color.NRGBA{R: 0xec, G: 0xec, B: 0xf0, A: 0xff},
-		ContrastBg: color.NRGBA{R: 0xc2, G: 0x3b, B: 0x30, A: 0xff}, ContrastFg: color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff},
-	}
+	u.applyTheme()
 	u.th.TextSize = unit.Sp(18 * u.scale)
 	mk := func(label, hint string, get func(ctlCfg) string) {
 		f := &field{label: label, hint: hint, get: get}
@@ -444,9 +451,8 @@ func (u *ui) detectEngines() {
 }
 
 func (u *ui) reload() {
-	if u.loading {
-		return
-	}
+	u.gen++
+	gen := u.gen
 	u.loading, u.colsErr = true, ""
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -457,12 +463,15 @@ func (u *ui) reload() {
 			sel[id] = true
 		}
 		// Applied on the UI goroutine's next frame via the shared fields; guarded by Invalidate order.
-		u.apply(cols, err, sel)
+		u.apply(gen, cols, err, sel)
 	}()
 }
 
-func (u *ui) apply(cols []dwm.Collection, err error, sel map[string]bool) {
+func (u *ui) apply(gen int, cols []dwm.Collection, err error, sel map[string]bool) {
 	pending <- func() {
+		if gen != u.gen {
+			return // the mode changed meanwhile; a newer reload is on its way
+		}
 		u.loading = false
 		if err != nil {
 			u.colsErr = err.Error()
@@ -533,6 +542,10 @@ func (u *ui) loop() error {
 					return u.portsView(gtx)
 				case screenLaunch:
 					return u.launchView(gtx)
+				case screenQuakeSettings:
+					return u.quakeSettingsView(gtx)
+				case screenQuakePlay:
+					return u.quakePlayView(gtx)
 				}
 				return u.mainView(gtx)
 			})
@@ -543,10 +556,15 @@ func (u *ui) loop() error {
 
 func (u *ui) handle(gtx layout.Context) {
 	u.handleScreens(gtx)
+	u.handleQuake(gtx)
 	for u.settings.Clicked(gtx) {
 		u.loadSettings()
 		u.setStatus = ""
 		u.screen = screenSettings
+		if u.quake() {
+			u.loadQuakeSettings()
+			u.screen = screenQuakeSettings
+		}
 	}
 	for u.backBtn.Clicked(gtx) {
 		u.screen = screenMain
@@ -644,7 +662,7 @@ func (u *ui) button(gtx layout.Context, b *widget.Clickable, text string, primar
 	btn.TextSize = unit.Sp(18 * u.scale)
 	btn.Inset = layout.Inset{Top: u.dp(14), Bottom: u.dp(14), Left: u.dp(20), Right: u.dp(20)}
 	if !primary {
-		btn.Background = color.NRGBA{R: 0x2e, G: 0x2e, B: 0x35, A: 0xff}
+		btn.Background = u.theme.button
 	}
 	if !enabled {
 		gtx = gtx.Disabled()
@@ -705,12 +723,20 @@ func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.logo(gtx, 40) }),
 				layout.Rigid(layout.Spacer{Width: u.dp(10)}.Layout),
-				layout.Flexed(1, u.label("Doom Bridge", u.th.Palette.Fg, 26)),
+				layout.Rigid(u.label("Doom Bridge", u.theme.heading, 26)),
+				layout.Rigid(layout.Spacer{Width: u.dp(16)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.modeSwitch(gtx, job.Running) }),
+				layout.Flexed(1, layout.Spacer{}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.button(gtx, &u.settings, "Settings", false, !job.Running)
 				}),
 				layout.Rigid(layout.Spacer{Width: u.dp(8)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if u.quake() {
+						return layout.Inset{Right: u.dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return u.button(gtx, &u.playNav, "Play…", false, !job.Running)
+						})
+					}
 					if p := u.c.Config().CouchDoomPath; p == "" || !fileExists(p) {
 						return layout.Dimensions{}
 					}
@@ -746,7 +772,11 @@ func (u *ui) mainView(gtx layout.Context) layout.Dimensions {
 		}),
 		layout.Rigid(gap),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			cb := material.CheckBox(u.th, &u.delFiles, "Also delete downloaded files of maps no longer selected")
+			text := "Also delete downloaded files of maps no longer selected"
+			if u.quake() {
+				text = "Also remove mods no longer selected (their saves are kept)"
+			}
+			cb := material.CheckBox(u.th, &u.delFiles, text)
 			cb.TextSize = unit.Sp(15 * u.scale)
 			cb.Size = u.dp(28)
 			return cb.Layout(gtx)
@@ -817,7 +847,11 @@ func (u *ui) statusLine(job ctl.Job) layout.Widget {
 	case job.Error != "":
 		return u.label(job.Error, red, 15)
 	case job.Finished:
-		return u.label(fmt.Sprintf("Done: %d synced, %d skipped. In couch-doom use Refresh list.", job.Synced, job.Skipped), green, 16)
+		hint := "In couch-doom use Refresh list."
+		if u.quake() {
+			hint = "Mods are in " + u.c.Config().Quake.BaseDir + "; press Play…"
+		}
+		return u.label(fmt.Sprintf("Done: %d synced, %d skipped. %s", job.Synced, job.Skipped, hint), green, 16)
 	}
 	return func(layout.Context) layout.Dimensions { return layout.Dimensions{} }
 }
@@ -828,12 +862,12 @@ func (u *ui) list(state *widget.List) material.ListStyle {
 	l := material.List(u.th, state)
 	l.Track.MajorPadding = u.dp(2)
 	l.Track.MinorPadding = u.dp(3)
-	l.Track.Color = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x22}
+	l.Track.Color = u.theme.track
 	l.Indicator.MinorWidth = u.dp(26)
 	l.Indicator.CornerRadius = u.dp(13)
 	l.Indicator.MajorMinLen = u.dp(64)
-	l.Indicator.Color = color.NRGBA{R: 0xec, G: 0xec, B: 0xf0, A: 0xa0}
-	l.Indicator.HoverColor = color.NRGBA{R: 0xec, G: 0xec, B: 0xf0, A: 0xd0}
+	l.Indicator.Color = u.theme.indicator
+	l.Indicator.HoverColor = u.theme.fg
 	return l
 }
 
@@ -858,6 +892,9 @@ func (u *ui) collectionList(gtx layout.Context, busy bool) layout.Dimensions {
 	case u.colsErr != "":
 		return u.label(u.colsErr, red, 16)(gtx)
 	case len(u.cols) == 0:
+		if u.quake() {
+			return u.label("No collections with Quake mods on the server yet.", muted, 16)(gtx)
+		}
 		return u.label("No collections on the server yet.", muted, 16)(gtx)
 	}
 	if busy {
@@ -871,7 +908,11 @@ func (u *ui) collectionList(gtx layout.Context, busy bool) layout.Dimensions {
 			plural = ""
 		}
 		return layout.Inset{Bottom: u.dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			cb := material.CheckBox(u.th, b, fmt.Sprintf("%s  ·  %d map%s", col.Name, len(col.PackageIDs), plural))
+			noun := "map"
+			if u.quake() {
+				noun = "mod"
+			}
+			cb := material.CheckBox(u.th, b, fmt.Sprintf("%s  ·  %d %s%s", col.Name, len(col.PackageIDs), noun, plural))
 			cb.TextSize = unit.Sp(19 * u.scale)
 			cb.Size = u.dp(34)
 			return layout.Inset{Top: u.dp(4), Bottom: u.dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -890,7 +931,7 @@ func (u *ui) collectionList(gtx layout.Context, busy bool) layout.Dimensions {
 }
 
 func (u *ui) settingsView(gtx layout.Context) layout.Dimensions {
-	rows := []layout.Widget{u.label("Settings", u.th.Palette.Fg, 26)}
+	rows := []layout.Widget{u.label("Settings", u.theme.heading, 26)}
 	for i, f := range u.fields {
 		f := f
 		if i == 1 && len(u.engines) > 0 {
@@ -1063,4 +1104,35 @@ func openProgram(path string) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	return nil
+}
+
+// shQuote quotes s for sh.
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// handOver replaces this process with a shell that runs this program with args (with the same
+// flags this window was started with, so the same config is used), waits for it, and then starts
+// the window again, like openProgram does for couch-doom.
+func handOver(args []string) error {
+	self := os.Getenv("APPIMAGE")
+	if self == "" {
+		var err error
+		if self, err = os.Executable(); err != nil {
+			return err
+		}
+	}
+	self, err := filepath.Abs(self)
+	if err != nil {
+		return err
+	}
+	quote := func(words []string) string {
+		q := make([]string, len(words))
+		for i, w := range words {
+			q[i] = shQuote(w)
+		}
+		return strings.Join(q, " ")
+	}
+	again := append([]string{self}, os.Args[1:]...)
+	run := append(append([]string{}, again...), args...)
+	script := quote(run) + "; exec " + quote(again)
+	return syscall.Exec("/bin/sh", []string{"sh", "-c", script}, os.Environ())
 }

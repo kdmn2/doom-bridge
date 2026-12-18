@@ -29,6 +29,82 @@ token. Then open **Source ports** and press Scan.
 Settings live in `~/.config/doom-bridge/config.json` (mode 0600, holds the token); sync
 state in `~/.local/share/doom-bridge/state.json`.
 
+## Quake
+
+The same server also holds Quake mods (packages whose `family` is `quake`). The **Doom / Quake** switch at
+the top of the window (and of the web page) decides which collections and packages are listed, which
+settings screen opens, and what **Download / Sync** does. The last mode is remembered. Headless commands
+take `--game doom|quake`; the default is Doom, so existing scripts keep working:
+
+```bash
+./doom-bridge sync --game quake                  # re-sync the Quake collections chosen last time
+./doom-bridge saves --game quake                 # sync only Quake saves (plain "saves" syncs both games)
+./doom-bridge play --game quake --mod ad         # sync Quake saves, run the port on gamedir "ad", wait, sync again
+./doom-bridge play --game quake --mod ad --port vkquake   # the same with another configured port
+./doom-bridge play --game quake                  # couch-quake if found, else the port with no mod
+```
+
+`--mod` takes an installed mod's gamedir, package id or title; `--port` a configured Quake port's name,
+label, Flatpak ID or program. Flags may come before or after the command. `play` needs no server: the
+gamedir, base game and start map of each installed mod are kept in the state file. couch-quake is looked for
+where couch-doom is (`~/Apps`, `~/Applications`, `~/Games`, `~/Documents`, `~/Downloads`, `~/.local/bin`,
+`~/Desktop`, PATH) as `couch-quake`, `CouchQuake` or an AppImage of either. `doom-bridge play` without
+`--game` (or with `--game doom`) still runs couch-doom as before. For a Steam shortcut, use the launch option
+`play --game quake --mod <gamedir>`.
+
+**Settings (Quake mode)** keep their own values: the Quake **base folder** (the folder holding
+`id1/pak0.pak`), the **source port** Play uses, and extra arguments. Server, token and download folder are
+shared with Doom mode.
+
+- Base folders are looked for in `~/.ironwail`, `~/.quakespasm`, `~/.vkquake`, `~/.local/share/vkQuake`,
+  the ports' Flatpak data folders (`~/.var/app/<id>/...`), Steam (`steamapps/common/Quake` and its
+  `rerelease` folder, also on the SD card) and usual GOG/Heroic folders below `~` and `~/Games`. Pick one or
+  type a path.
+- **Find Quake ports** looks for Ironwail (preferred), Quakespasm-Spiked, Quakespasm, vkQuake, FTEQW and
+  DarkPlaces as programs or AppImages in `~/Apps`, `~/Games`, `~/Documents/games`, `~/Downloads`,
+  `~/.local/bin` and PATH, and for the Flatpaks `io.github.andrei_drexler.ironwail`, `io.github.Novum.vkQuake`
+  (plus guessed IDs for Quakespasm and FTEQW). A Flatpak is started with `flatpak run
+  --filesystem=<base folder>`.
+
+**What a Quake sync does**
+
+1. Lists the chosen collections' Quake packages (Doom packages in the same collection are left to Doom mode,
+   and vice versa) and reads each latest release's manifest.
+2. Finds the base game the release names (`quake`, `hipnotic` or `rogue`) by the SHA-256 of
+   `<base folder>/*/pak0.pak`; without trusted hashes the slug's folder (`quake` → `id1`) only needs a
+   `pak0.pak`. Base game files are never downloaded or written.
+3. Downloads the release's zips (verified, resumable) into `<library>/releases/<releaseId>/` and unpacks them,
+   in load order, into **one folder, `<base folder>/<gamedir>`**: only the entries under each zip's
+   archive root, with that prefix stripped, later files overwriting earlier ones. An entry marked
+   `"installDir": "maps"` (a zip of loose `.bsp` files) goes into `<gamedir>/maps/` instead; any other
+   `installDir` value makes the package fail rather than guess. Dependencies such as Copper
+   or Arcane Dimensions come first, so the mod wins.
+4. Unpacking rejects absolute paths, `..`, drive letters, symlinks and over-large archives, works in a hidden
+   staging folder beside the target and swaps it in. A `.doom-bridge-install.json` marker in the gamedir
+   records the package and the files it installed. A re-sync replaces those files and keeps everything the
+   game wrote there (saves, `config.cfg`, screenshots).
+5. A gamedir that exists without the marker is never touched (the package is skipped with a warning), and
+   nothing is ever unpacked into `id1`, `hipnotic` or `rogue`.
+
+Unticking a collection keeps its mods installed unless "also remove mods no longer selected" is ticked; then
+the installed files and the downloads go, while saves and configs stay in the folder. No couch-doom presets are
+written for Quake: couch-quake (and any port's mod menu) lists the gamedirs of the base folder.
+
+**Play…** (Quake mode) lists the installed mods, plus **Open couch-quake** (or plain Quake when couch-quake is
+not found). Each button runs the same flow as `play --game quake`, then reopens the window, like **Open
+couch-doom** does. A mod starts with `-basedir <base folder> -game <gamedir>`, plus `-hipnotic` / `-rogue` for
+mission-pack mods, the extra arguments, and `+map <startMap>` when the release names one.
+
+**Saves**: saves sync also covers Quake, per installed package and port, like Doom's per package and port:
+the top-level `*.sav` files and `config.cfg` go to the package's scope as `<port>/<file>` (for example
+`package/<id>`, `ironwail/s0.sav`). Each configured Quake port gets its folder (the chosen port first). For most
+ports that is the gamedir. Ironwail may keep them in its user folder instead, so for Ironwail the first of
+`~/.ironwail/<gamedir>`, `~/.var/app/io.github.andrei_drexler.ironwail/.ironwail/<gamedir>`,
+`~/.var/app/io.github.andrei_drexler.ironwail/data/ironwail/<gamedir>` and the gamedir that holds `*.sav`
+files is used (else an existing user folder, else the gamedir). A folder is only mapped for one port. With no
+Quake port configured the gamedir is synced as `quake/<file>`. Saves are not synced while a configured Quake
+port runs.
+
 ## Updates
 
 On start the window checks the latest GitHub release of `kdmn2/doom-bridge`; if it is newer than
@@ -111,7 +187,8 @@ if you tick "also delete downloaded files".
 
 `internal/dwm` API client, `internal/fetch` verified downloads, `internal/runner` options.json
 editing, `internal/couchdoom` descriptions.json, `internal/syncer` the orchestration,
-`internal/ui` the local page. Tests use a fake server: `go test ./...`.
+`internal/ui` the local page, `internal/quake` Quake port and base-folder detection and launch arguments,
+`internal/quakeinstall` safe zip unpacking into gamedirs. Tests use a fake server: `go test ./...`.
 
 ## Playing with automatic saves sync
 
@@ -139,6 +216,11 @@ screens get proportionally larger controls. Adjust with "Interface size in %" in
 resolution in Steam to "Native", otherwise Steam upscales a 1280x800 picture.
 
 ## Not yet verified
+
+- Quake support is tested only against a fake server: the server side (package `family`, manifest `quake` and
+  `archiveRoot`) was not deployed when it was written. Ironwail's per-user save folder (`~/.ironwail/<gamedir>`)
+  and its Flatpak equivalents, the Flatpak data folders, and the Quakespasm and FTEQW Flatpak IDs are educated
+  guesses.
 
 - Against a live server and couch-doom on a Deck. The preset format is tested against a real
   DoomRunnerPlus 2.0.5 `options.json` from a Deck (`internal/runner/testdata`).

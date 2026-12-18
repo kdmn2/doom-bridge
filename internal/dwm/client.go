@@ -107,6 +107,7 @@ type Collection struct {
 
 type Package struct {
 	PackageID       string   `json:"packageId"`
+	Family          string   `json:"family"` // "doom" or "quake"; empty from older servers, see GameFamily
 	Title           string   `json:"title"`
 	Authors         []string `json:"authors"`
 	Summary         string   `json:"summary"`
@@ -140,11 +141,40 @@ type LoadEntry struct {
 	Role      string `json:"role"`
 	Size      int64  `json:"size"`
 	Sha256    string `json:"sha256"`
+	// ArchiveRoot is, for Quake, the folder inside the zip whose contents make up the gamedir
+	// ("" = the zip's root). Nil for Doom.
+	ArchiveRoot *string `json:"archiveRoot"`
+	// InstallDir is, for Quake, the folder of the gamedir the entry's files go into: "maps" for a
+	// zip of loose .bsp files; "" (absent) for the gamedir itself.
+	InstallDir string `json:"installDir,omitempty"`
+}
+
+// Game families a package or manifest can belong to.
+const (
+	FamilyDoom  = "doom"
+	FamilyQuake = "quake"
+)
+
+// GameFamily normalises a family field: servers from before Quake support send none, which
+// means Doom.
+func GameFamily(f string) string {
+	if strings.EqualFold(strings.TrimSpace(f), FamilyQuake) {
+		return FamilyQuake
+	}
+	return FamilyDoom
+}
+
+// QuakeInfo is the Quake part of a manifest.
+type QuakeInfo struct {
+	Gamedir  string `json:"gamedir"`
+	StartMap string `json:"startMap"` // may be empty
 }
 
 type Manifest struct {
 	RootReleaseID string      `json:"rootReleaseId"`
-	Iwad          *Iwad       `json:"iwad"`
+	Family        string      `json:"family"` // see GameFamily
+	Quake         *QuakeInfo  `json:"quake"`  // present only for Quake
+	Iwad          *Iwad       `json:"iwad"`   // for Quake: the base game (pak0.pak hashes)
 	LoadOrder     []LoadEntry `json:"loadOrder"`
 }
 
@@ -226,14 +256,19 @@ func (c *Client) Collections(ctx context.Context) ([]Collection, error) {
 }
 
 // ReleasedPackageIDs returns the IDs of packages that have at least one published release, i.e.
-// the ones that can actually be downloaded.
-func (c *Client) ReleasedPackageIDs(ctx context.Context) (map[string]bool, error) {
+// the ones that can actually be downloaded, mapped to their family (see GameFamily). A non-empty
+// family limits the list to that family; the filter is also applied here, since older servers
+// ignore the query parameter.
+func (c *Client) ReleasedPackageIDs(ctx context.Context, family string) (map[string]string, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		out := map[string]bool{}
+		out := map[string]string{}
 		cursor := ""
 		stale := false
 		for {
 			q := url.Values{"limit": {"200"}}
+			if family != "" {
+				q.Set("family", family)
+			}
 			if cursor != "" {
 				q.Set("cursor", cursor)
 			}
@@ -249,8 +284,12 @@ func (c *Client) ReleasedPackageIDs(ctx context.Context) (map[string]bool, error
 				return nil, err
 			}
 			for _, p := range page.Items {
+				f := GameFamily(p.Family)
+				if family != "" && f != family {
+					continue
+				}
 				if p.LatestReleaseID != nil && *p.LatestReleaseID != "" {
-					out[p.PackageID] = true
+					out[p.PackageID] = f
 				}
 			}
 			if page.NextCursor == nil || *page.NextCursor == "" {

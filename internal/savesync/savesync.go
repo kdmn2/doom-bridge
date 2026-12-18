@@ -20,6 +20,7 @@ import (
 	"doom-bridge/internal/config"
 	"doom-bridge/internal/dwm"
 	"doom-bridge/internal/fsutil"
+	"doom-bridge/internal/quake"
 	"doom-bridge/internal/state"
 )
 
@@ -36,6 +37,8 @@ type API interface {
 }
 
 type Deps struct {
+	// Game limits the sync to one game's files: config.GameDoom, config.GameQuake, or "" for both.
+	Game  string
 	Cfg   *config.Config
 	API   API
 	State *state.State
@@ -57,12 +60,12 @@ func (d Deps) logf(format string, a ...any) {
 type target struct {
 	scope  string
 	root   string
-	prefix string // added in front of the file's path inside root
-	config bool   // true: only top-level *.ini and *.cfg files
+	prefix string   // added in front of the file's path inside root
+	exts   []string // when set: only top-level files with these endings
 }
 
 // targets maps the configured source ports and synced packages onto local folders.
-func targets(cfg *config.Config, st *state.State) []target {
+func targets(cfg *config.Config, st *state.State, game string) []target {
 	var out []target
 	seen := map[string]bool{}
 	add := func(t target) {
@@ -85,7 +88,7 @@ func targets(cfg *config.Config, st *state.State) []target {
 		}
 		if p.ConfigDir != "" {
 			root := expand(p.ConfigDir)
-			add(target{scope: "engine/" + key, root: root, config: true})
+			add(target{scope: "engine/" + key, root: root, exts: configExts})
 			if cfg.SharedSaves {
 				add(target{scope: "engine/" + key, root: filepath.Join(root, "savegames"), prefix: "savegames/"})
 			}
@@ -95,6 +98,111 @@ func targets(cfg *config.Config, st *state.State) []target {
 		}
 		for _, id := range pkgIDs {
 			add(target{scope: "package/" + id, root: cfg.SaveDir(id, p.Name), prefix: key + "/"})
+		}
+	}
+	if game == config.GameQuake {
+		out = nil
+	}
+	if game != config.GameDoom {
+		for _, t := range quakeTargets(cfg, st, fsutil.Home()) {
+			add(t)
+		}
+	}
+	return out
+}
+
+var (
+	configExts = []string{".ini", ".cfg"}
+	quakeExts  = []string{".sav", "config.cfg"}
+)
+
+// hasExt reports whether name ends in one of exts; an entry without a leading dot is a whole
+// file name instead.
+func hasExt(name string, exts []string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	for _, e := range exts {
+		if ext == e || !strings.HasPrefix(e, ".") && strings.EqualFold(filepath.Base(name), e) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsSaves reports whether dir has a *.sav file at its top level.
+func holdsSaves(dir string) bool {
+	m, _ := filepath.Glob(filepath.Join(dir, "*.sav"))
+	return len(m) > 0
+}
+
+// quakeFolder is where port keeps a gamedir's saves. Ironwail may use its user folder
+// (~/.ironwail/<gamedir>, or the Flatpak's copy) instead of the gamedir: the first of those
+// folders that holds saves wins, else an existing user folder, else the gamedir. Other ports
+// write into the gamedir.
+func quakeFolder(p quake.Port, home, gamedirPath, gamedir string) string {
+	if !p.IsIronwail() {
+		return gamedirPath
+	}
+	cands := append(quake.IronwailUserDirs(home, gamedir), gamedirPath)
+	for _, c := range cands {
+		if holdsSaves(c) {
+			return c
+		}
+	}
+	for _, c := range cands[:len(cands)-1] {
+		if fsutil.Exists(c) {
+			return c
+		}
+	}
+	return gamedirPath
+}
+
+// quakeTargets maps each installed Quake package's saves (*.sav and config.cfg, top level only)
+// onto its package scope, one folder per configured Quake port under "<port>/", like Doom's
+// per-package, per-port folders. The chosen port comes first; a folder already mapped for one
+// port is not mapped again for another. Without any port the gamedir is mapped as "quake/".
+func quakeTargets(cfg *config.Config, st *state.State, home string) []target {
+	var ports []quake.Port
+	seenKey := map[string]bool{}
+	addPort := func(p *quake.Port) {
+		if p == nil || p.Problem() != "" {
+			return
+		}
+		if k := config.Slug(p.Name); k != "" && !seenKey[k] {
+			seenKey[k] = true
+			ports = append(ports, *p)
+		}
+	}
+	addPort(cfg.QuakePort())
+	for i := range cfg.Quake.Ports {
+		addPort(&cfg.Quake.Ports[i])
+	}
+	var ids []string
+	for id := range st.Quake {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var out []target
+	for _, id := range ids {
+		p := st.Quake[id]
+		if p.BaseDir == "" || p.Gamedir == "" {
+			continue
+		}
+		gd := filepath.Join(p.BaseDir, p.Gamedir)
+		if !fsutil.Exists(gd) {
+			continue // not installed here
+		}
+		if len(ports) == 0 {
+			out = append(out, target{scope: "package/" + id, root: gd, prefix: "quake/", exts: quakeExts})
+			continue
+		}
+		claimed := map[string]bool{}
+		for _, port := range ports {
+			root := filepath.Clean(quakeFolder(port, home, gd, p.Gamedir))
+			if claimed[root] {
+				continue
+			}
+			claimed[root] = true
+			out = append(out, target{scope: "package/" + id, root: root, prefix: config.Slug(port.Name) + "/", exts: quakeExts})
 		}
 	}
 	return out
@@ -157,7 +265,7 @@ func scan(t target) []localFile {
 			return nil
 		}
 		if e.IsDir() {
-			if skipName(e.Name()) || t.config {
+			if skipName(e.Name()) || t.exts != nil {
 				return filepath.SkipDir
 			}
 			return nil
@@ -165,11 +273,8 @@ func scan(t target) []localFile {
 		if !e.Type().IsRegular() || skipName(e.Name()) {
 			return nil
 		}
-		if t.config {
-			ext := strings.ToLower(filepath.Ext(e.Name()))
-			if ext != ".ini" && ext != ".cfg" {
-				return nil
-			}
+		if t.exts != nil && !hasExt(e.Name(), t.exts) {
+			return nil
 		}
 		info, err := e.Info()
 		if err != nil || info.Size() > maxFileBytes {
@@ -199,7 +304,7 @@ func resolve(ts []target, scope, path string) string {
 			continue
 		}
 		rest := strings.TrimPrefix(path, t.prefix)
-		if t.config && strings.Contains(rest, "/") {
+		if t.exts != nil && (strings.Contains(rest, "/") || !hasExt(rest, t.exts)) {
 			continue
 		}
 		abs := filepath.Join(t.root, filepath.FromSlash(rest))
@@ -234,7 +339,7 @@ func Sync(ctx context.Context, d Deps) (*Result, error) {
 	if d.State.Saves == nil {
 		d.State.Saves = map[string]state.SaveBase{}
 	}
-	ts := targets(d.Cfg, d.State)
+	ts := targets(d.Cfg, d.State, d.Game)
 	if len(ts) == 0 {
 		d.logf("No save folders to sync yet (sync some maps and add a source port first)")
 		return res, nil
@@ -381,7 +486,7 @@ func Pull(ctx context.Context, d Deps, from string) (*Result, error) {
 	if d.State.Saves == nil {
 		d.State.Saves = map[string]state.SaveBase{}
 	}
-	ts := targets(d.Cfg, d.State)
+	ts := targets(d.Cfg, d.State, d.Game)
 	items, err := d.API.List(ctx, from)
 	if err != nil {
 		return nil, err
@@ -448,7 +553,7 @@ func (p Pending) None() bool { return p.ToUpload == 0 && p.ToDownload == 0 && p.
 // or in the saved state.
 func Check(ctx context.Context, d Deps) (Pending, error) {
 	var p Pending
-	ts := targets(d.Cfg, d.State)
+	ts := targets(d.Cfg, d.State, d.Game)
 	if len(ts) == 0 {
 		return p, nil
 	}

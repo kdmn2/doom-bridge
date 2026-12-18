@@ -4,6 +4,7 @@ package ui
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
@@ -33,6 +34,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/config", s.postConfig)
 	mux.HandleFunc("POST /api/sync", s.postSync)
 	mux.HandleFunc("POST /api/cancel", s.postCancel)
+	mux.HandleFunc("POST /api/game", s.postGame)
+	mux.HandleFunc("POST /api/quake/scan", s.postQuakeScan)
 	return guard(mux)
 }
 
@@ -85,6 +88,14 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 			"library_dir":         cfg.LibraryDir,
 			"options_path":        cfg.OptionsPath,
 			"couchdoom_state_dir": cfg.CouchDoomStateDir,
+			"quake_basedir":       cfg.Quake.BaseDir,
+			"quake_port":          cfg.Quake.Port,
+			"quake_args":          cfg.Quake.Args,
+		},
+		"game": config.ParseGame(cfg.Game),
+		"quake": map[string]any{
+			"basedirs": s.Ctl.QuakeBaseDirs(),
+			"ports":    quakePorts(cfg),
 		},
 		"selected": s.Ctl.Selected(),
 		"job":      s.Ctl.Job(),
@@ -131,6 +142,9 @@ func (s *Server) postConfig(w http.ResponseWriter, r *http.Request) {
 		set("library_dir", &c.LibraryDir)
 		set("options_path", &c.OptionsPath)
 		set("couchdoom_state_dir", &c.CouchDoomStateDir)
+		set("quake_basedir", &c.Quake.BaseDir)
+		set("quake_port", &c.Quake.Port)
+		set("quake_args", &c.Quake.Args)
 	})
 	if err != nil {
 		fail(w, 500, err)
@@ -158,4 +172,48 @@ func (s *Server) postSync(w http.ResponseWriter, r *http.Request) {
 func (s *Server) postCancel(w http.ResponseWriter, r *http.Request) {
 	s.Ctl.Cancel()
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// quakePorts lists the configured Quake ports for the page: label and whether it can start.
+func quakePorts(cfg config.Config) []map[string]any {
+	out := []map[string]any{}
+	for _, p := range cfg.Quake.Ports {
+		out = append(out, map[string]any{"label": p.Label(), "problem": p.Problem()})
+	}
+	return out
+}
+
+func (s *Server) postGame(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Game string `json:"game"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&in); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	if in.Game != config.GameDoom && in.Game != config.GameQuake {
+		fail(w, 400, errors.New("game must be doom or quake"))
+		return
+	}
+	if s.Ctl.Job().Running {
+		fail(w, http.StatusConflict, errors.New("a sync is running"))
+		return
+	}
+	if err := s.Ctl.SetGame(in.Game); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"game": in.Game, "selected": s.Ctl.Selected()})
+}
+
+func (s *Server) postQuakeScan(w http.ResponseWriter, r *http.Request) {
+	added, err := s.Ctl.ScanQuakePorts()
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if added == nil {
+		added = []string{}
+	}
+	writeJSON(w, 200, map[string]any{"added": added})
 }

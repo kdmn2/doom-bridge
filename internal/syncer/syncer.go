@@ -71,37 +71,15 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 	if d.Client.OnWait == nil {
 		d.Client.OnWait = func(m string) { d.logf("%s", m) }
 	}
-	d.logf("Reading collections from the server")
-	cols, err := d.Client.Collections(ctx)
-	if err != nil {
-		return nil, err
-	}
-	byID := map[string]dwm.Collection{}
-	for _, c := range cols {
-		byID[c.CollectionID] = c
-	}
 	res := &Result{}
 	warn := func(format string, a ...any) {
 		msg := fmt.Sprintf(format, a...)
 		res.Warnings = append(res.Warnings, msg)
 		d.logf("Warning: %s", msg)
 	}
-	var pkgIDs []string
-	groupOf := map[string]string{} // packageId -> collection name (first selected collection wins)
-	seen := map[string]bool{}
-	for _, id := range selected {
-		c, ok := byID[id]
-		if !ok {
-			warn("collection %s no longer exists on the server", id)
-			continue
-		}
-		for _, p := range c.PackageIDs {
-			if !seen[p] {
-				seen[p] = true
-				pkgIDs = append(pkgIDs, p)
-				groupOf[p] = c.Name
-			}
-		}
+	pkgIDs, groupOf, err := selectedPackages(ctx, d, selected, warn)
+	if err != nil {
+		return nil, err
 	}
 
 	iwads := newIwadIndex(doc)
@@ -117,8 +95,13 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 	plans := map[string]*plan{}
 	var total int64
 	counted := map[string]bool{}
+	doomIDs := pkgIDs[:0:0]
 	for _, id := range pkgIDs {
 		pl, err := resolve(ctx, d, doc, iwads, id)
+		if errors.Is(err, errOtherFamily) {
+			continue // a Quake package: Quake mode installs it
+		}
+		doomIDs = append(doomIDs, id)
 		if err != nil {
 			warn("%v", err)
 			continue
@@ -134,6 +117,7 @@ func Sync(ctx context.Context, d Deps, selected []string) (*Result, error) {
 	if d.Total != nil {
 		d.Total(total)
 	}
+	pkgIDs = doomIDs
 
 	// Phase 2: download and build presets.
 	newPkgs := map[string]state.Package{}
@@ -276,20 +260,19 @@ func resolve(ctx context.Context, d Deps, doc *runner.Doc, iwads *iwadIndex, pac
 	if err != nil {
 		return nil, fmt.Errorf("package %s: %w", packageID, err)
 	}
-	releaseID := ""
-	switch {
-	case pkg.LatestReleaseID != nil && *pkg.LatestReleaseID != "":
-		releaseID = *pkg.LatestReleaseID
-	case len(pkg.Releases) > 0:
-		// The server never picks a "latest" itself; this client uses the newest published release.
-		releaseID = pkg.Releases[0].ReleaseID
-		d.logf("%s: no release is marked latest, using the newest published one (%s)", pkg.Title, pkg.Releases[0].Version)
-	default:
-		return nil, fmt.Errorf("%s: no published release on the server (publish one in the admin page), skipped", pkg.Title)
+	if dwm.GameFamily(pkg.Family) != dwm.FamilyDoom {
+		return nil, errOtherFamily
+	}
+	releaseID, err := latestRelease(d, pkg)
+	if err != nil {
+		return nil, err
 	}
 	m, err := d.Client.Manifest(ctx, releaseID)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", pkg.Title, err)
+	}
+	if dwm.GameFamily(m.Family) != dwm.FamilyDoom {
+		return nil, errOtherFamily
 	}
 	if len(m.LoadOrder) == 0 {
 		return nil, fmt.Errorf("%s: release has no files, skipped", pkg.Title)
@@ -328,6 +311,55 @@ func resolve(ctx context.Context, d Deps, doc *runner.Doc, iwads *iwadIndex, pac
 		pl.iwadPath = p
 	}
 	return pl, nil
+}
+
+// errOtherFamily marks a package of the other game, which this sync leaves alone.
+var errOtherFamily = errors.New("package of another game")
+
+// latestRelease picks the release a sync installs: the one marked latest, else the newest published.
+func latestRelease(d Deps, pkg *dwm.Package) (string, error) {
+	switch {
+	case pkg.LatestReleaseID != nil && *pkg.LatestReleaseID != "":
+		return *pkg.LatestReleaseID, nil
+	case len(pkg.Releases) > 0:
+		// The server never picks a "latest" itself; this client uses the newest published release.
+		d.logf("%s: no release is marked latest, using the newest published one (%s)", pkg.Title, pkg.Releases[0].Version)
+		return pkg.Releases[0].ReleaseID, nil
+	}
+	return "", fmt.Errorf("%s: no published release on the server (publish one in the admin page), skipped", pkg.Title)
+}
+
+// selectedPackages lists the package IDs of the selected collections, each once, with the name
+// of the first selected collection holding it.
+func selectedPackages(ctx context.Context, d Deps, selected []string, warn func(string, ...any)) ([]string, map[string]string, error) {
+	if d.Client.OnWait == nil {
+		d.Client.OnWait = func(m string) { d.logf("%s", m) }
+	}
+	d.logf("Reading collections from the server")
+	cols, err := d.Client.Collections(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	byID := map[string]dwm.Collection{}
+	for _, c := range cols {
+		byID[c.CollectionID] = c
+	}
+	var pkgIDs []string
+	groupOf := map[string]string{}
+	for _, id := range selected {
+		c, ok := byID[id]
+		if !ok {
+			warn("collection %s no longer exists on the server", id)
+			continue
+		}
+		for _, p := range c.PackageIDs {
+			if _, seen := groupOf[p]; !seen {
+				groupOf[p] = c.Name
+				pkgIDs = append(pkgIDs, p)
+			}
+		}
+	}
+	return pkgIDs, groupOf, nil
 }
 
 func install(ctx context.Context, d Deps, doc *runner.Doc, engine string, pl *plan, names map[string]bool) (state.Package, error) {
