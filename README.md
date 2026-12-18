@@ -15,7 +15,7 @@ Boomer Map Manager  --/api/v1 (read-only)-->  fps-bridge  --writes-->  launchers
 
 ## Renamed from doom-bridge
 
-This app was called doom-bridge until version 2. On its first start, fps-bridge moves
+This app was called doom-bridge up to v0.9.0. On its first start, fps-bridge moves
 `~/.config/doom-bridge` to `~/.config/fps-bridge` and `~/.local/share/doom-bridge` to
 `~/.local/share/fps-bridge` (unless the new folders already exist). Downloads stay in
 `~/Games/doom-bridge` if that folder exists. Quake gamedirs installed under the old name (marker
