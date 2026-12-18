@@ -77,10 +77,10 @@ func (c *Controller) Update(fn func(*config.Config)) error {
 	return nil
 }
 
-// Game returns the mode shown: config.GameDoom or config.GameQuake.
+// Game returns the mode shown: a game family (config.GameDoom, config.GameQuake, ...).
 func (c *Controller) Game() string { return config.ParseGame(c.Config().Game) }
 
-// SetGame switches between Doom and Quake mode and remembers the choice.
+// SetGame switches to a game's mode and remembers the choice.
 func (c *Controller) SetGame(game string) error {
 	return c.Update(func(n *config.Config) { n.Game = config.ParseGame(game) })
 }
@@ -122,7 +122,7 @@ func filterCollections(cols []bmm.Collection, released map[string]string, game s
 				other++
 			}
 		}
-		if len(kept) == 0 && (other > 0 || game == config.GameQuake) {
+		if len(kept) == 0 && (other > 0 || game != config.GameDoom) {
 			continue
 		}
 		col.PackageIDs = kept
@@ -137,10 +137,7 @@ func (c *Controller) Selected() []string {
 	if err != nil {
 		return nil
 	}
-	if c.Game() == config.GameQuake {
-		return st.QuakeSelected
-	}
-	return st.Selected
+	return st.SelectedFor(c.Game())
 }
 
 // Job returns a snapshot of the sync state.

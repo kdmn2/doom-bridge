@@ -12,6 +12,7 @@ import (
 
 	"fps-bridge/internal/config"
 	"fps-bridge/internal/ctl"
+	"fps-bridge/internal/syncer"
 )
 
 //go:embed index.html
@@ -191,8 +192,8 @@ func (s *Server) postGame(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
-	if in.Game != config.GameDoom && in.Game != config.GameQuake {
-		fail(w, 400, errors.New("game must be doom or quake"))
+	if config.ParseGame(in.Game) != in.Game || syncer.ForGame(in.Game) == nil {
+		fail(w, 400, errors.New("game must be doom, quake, quake2 or halflife"))
 		return
 	}
 	if s.Ctl.Job().Running {
