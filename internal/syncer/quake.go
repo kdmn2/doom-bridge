@@ -242,7 +242,7 @@ func installQuake(ctx context.Context, d Deps, basedir string, pl *quakePlan) (s
 		if e.ArchiveRoot != nil {
 			root = *e.ArchiveRoot
 		}
-		srcs = append(srcs, quakeinstall.Source{Zip: p, Name: e.Name, Root: root})
+		srcs = append(srcs, quakeinstall.Source{Zip: p, Name: e.Name, Root: root, InstallDir: e.InstallDir})
 		if !seen[dir] {
 			seen[dir] = true
 			dirs = append(dirs, dir)

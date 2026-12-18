@@ -144,6 +144,9 @@ type LoadEntry struct {
 	// ArchiveRoot is, for Quake, the folder inside the zip whose contents make up the gamedir
 	// ("" = the zip's root). Nil for Doom.
 	ArchiveRoot *string `json:"archiveRoot"`
+	// InstallDir is, for Quake, the folder of the gamedir the entry's files go into: "maps" for a
+	// zip of loose .bsp files; "" (absent) for the gamedir itself.
+	InstallDir string `json:"installDir,omitempty"`
 }
 
 // Game families a package or manifest can belong to.

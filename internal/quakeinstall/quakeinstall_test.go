@@ -60,8 +60,8 @@ func tree(t *testing.T, dir string) []string {
 
 func TestInstall(t *testing.T) {
 	type zipSpec struct {
-		root    string
-		members []member
+		root, installDir string
+		members          []member
 	}
 	cases := []struct {
 		name    string
@@ -111,6 +111,30 @@ func TestInstall(t *testing.T) {
 			},
 			want: []string{"gfx/conback.lmp=CU-BACK", "maps/e1m1.bsp=MOD-E1M1", "maps/mymap.bsp=MINE", "progs.dat=MOD"},
 		},
+		{
+			name: "loose maps into maps/",
+			zips: []zipSpec{{installDir: "maps", members: []member{
+				{name: "basetohell.bsp", body: "BSP"},
+				{name: "basetohell.lit", body: "LIT"},
+				{name: "readme.txt", body: "README"},
+			}}},
+			want: []string{"maps/basetohell.bsp=BSP", "maps/basetohell.lit=LIT", "maps/readme.txt=README"},
+		},
+		{
+			name: "mod, then loose maps with an archive root on top",
+			zips: []zipSpec{
+				{members: []member{{name: "progs.dat", body: "QC"}, {name: "maps/e1m1.bsp", body: "OLD"}}},
+				{root: "id1/maps", installDir: "maps", members: []member{
+					{name: "id1/maps/E1M1.bsp", body: "NEW"},
+					{name: "id1/maps/sub/x.bsp", body: "X"},
+					{name: "other/skip.bsp", body: "skipped"},
+				}},
+			},
+			want: []string{"maps/E1M1.bsp=NEW", "maps/sub/x.bsp=X", "progs.dat=QC"},
+		},
+		{name: "unknown install folder", zips: []zipSpec{{installDir: "gfx", members: []member{{name: "a.lmp", body: "x"}}}}, wantErr: "unknown install folder"},
+		{name: "install folder escaping", zips: []zipSpec{{installDir: "../maps", members: []member{{name: "a.bsp", body: "x"}}}}, wantErr: "unknown install folder"},
+		{name: "dot-dot under maps", zips: []zipSpec{{installDir: "maps", members: []member{{name: "../../evil.bsp", body: "x"}}}}, wantErr: "unsafe path"},
 		{name: "dot-dot", zips: []zipSpec{{members: []member{{name: "../evil.cfg", body: "x"}}}}, wantErr: "unsafe path"},
 		{name: "dot-dot inside root", zips: []zipSpec{{root: "ad", members: []member{{name: "ad/../../evil", body: "x"}}}}, wantErr: "unsafe path"},
 		{name: "backslash dot-dot", zips: []zipSpec{{members: []member{{name: `maps\..\..\evil`, body: "x"}}}}, wantErr: "unsafe path"},
@@ -127,7 +151,7 @@ func TestInstall(t *testing.T) {
 			var srcs []Source
 			for i, z := range tc.zips {
 				name := string(rune('a'+i)) + ".zip"
-				srcs = append(srcs, Source{Zip: writeZip(t, tmp, name, z.members...), Name: name, Root: z.root})
+				srcs = append(srcs, Source{Zip: writeZip(t, tmp, name, z.members...), Name: name, Root: z.root, InstallDir: z.installDir})
 			}
 			files, err := Install(base, "mymod", srcs, Options{PackageID: "p1", ReleaseID: "r1"})
 			if tc.wantErr != "" {

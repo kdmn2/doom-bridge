@@ -38,7 +38,13 @@ type Source struct {
 	Zip  string // path of the downloaded zip
 	Name string // shown in errors
 	Root string // folder inside the zip that holds the gamedir's contents; "" = the zip's root
+	// InstallDir is the folder of the gamedir the files go into: "" for the gamedir itself, or
+	// "maps" for a zip of loose .bsp files. Any other value is refused.
+	InstallDir string
 }
+
+// installDirs are the InstallDir values the installer knows.
+var installDirs = map[string]bool{"": true, "maps": true}
 
 // Options describe who installs.
 type Options struct {
@@ -136,6 +142,11 @@ func Install(basedir, gamedir string, srcs []Source, o Options) ([]string, error
 		}
 	}()
 
+	for _, s := range srcs {
+		if !installDirs[s.InstallDir] {
+			return nil, fmt.Errorf("%s: unknown install folder %q; refusing to guess where its files go", s.Name, s.InstallDir)
+		}
+	}
 	installed := map[string]string{} // lower-case path -> path as written
 	budget := MaxTotal
 	for _, s := range srcs {
@@ -289,6 +300,9 @@ func extractZip(s Source, stage string, budget *int64, installed map[string]stri
 		rel = path.Clean(rel)
 		if rel == "." || rel == "" || rel == Marker {
 			continue
+		}
+		if s.InstallDir != "" {
+			rel = path.Join(s.InstallDir, rel)
 		}
 		if f.UncompressedSize64 > uint64(*budget) {
 			return fmt.Errorf("%s: unpacked files would exceed %d bytes", s.Name, MaxTotal)

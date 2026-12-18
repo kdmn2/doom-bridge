@@ -75,7 +75,9 @@ shared with Doom mode.
    `pak0.pak`. Base game files are never downloaded or written.
 3. Downloads the release's zips (verified, resumable) into `<library>/releases/<releaseId>/` and unpacks them,
    in load order, into **one folder, `<base folder>/<gamedir>`**: only the entries under each zip's
-   archive root, with that prefix stripped, later files overwriting earlier ones. Dependencies such as Copper
+   archive root, with that prefix stripped, later files overwriting earlier ones. An entry marked
+   `"installDir": "maps"` (a zip of loose `.bsp` files) goes into `<gamedir>/maps/` instead; any other
+   `installDir` value makes the package fail rather than guess. Dependencies such as Copper
    or Arcane Dimensions come first, so the mod wins.
 4. Unpacking rejects absolute paths, `..`, drive letters, symlinks and over-large archives, works in a hidden
    staging folder beside the target and swaps it in. A `.doom-bridge-install.json` marker in the gamedir
