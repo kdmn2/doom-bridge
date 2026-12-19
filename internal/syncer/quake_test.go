@@ -145,13 +145,35 @@ func TestSyncQuake(t *testing.T) {
 		t.Fatalf("state touched Doom or lost the choice: %+v", d.State)
 	}
 
-	// A save in the gamedir survives a re-sync.
+	// A save in the gamedir survives a re-sync. Nothing changed, so nothing is
+	// unpacked again (the edited progs.dat stays as it is).
 	os.WriteFile(filepath.Join(base, "mymod", "s0.sav"), []byte("SAVE"), 0o644)
-	if _, err := SyncQuake(context.Background(), d, []string{"mixed"}); err != nil {
+	os.WriteFile(filepath.Join(base, "mymod", "progs.dat"), []byte("EDITED"), 0o644)
+	var logs []string
+	logf := d.Log
+	d.Log = func(m string) { logs = append(logs, m) }
+	res, err = SyncQuake(context.Background(), d, []string{"mixed"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if read(t, filepath.Join(base, "mymod", "s0.sav")) != "SAVE" {
 		t.Fatal("save lost")
+	}
+	if read(t, filepath.Join(base, "mymod", "progs.dat")) != "EDITED" || res.Synced != 2 ||
+		!strings.Contains(strings.Join(logs, "\n"), "T copper: up to date") {
+		t.Fatalf("unchanged release unpacked again: %+v %q", res, logs)
+	}
+	// A deleted file makes the next sync install the release again.
+	os.Remove(filepath.Join(base, "mymod", "gfx.wad"))
+	if _, err := SyncQuake(context.Background(), d, []string{"mixed"}); err != nil {
+		t.Fatal(err)
+	}
+	d.Log = logf
+	if read(t, filepath.Join(base, "mymod", "gfx.wad")) != "CU-GFX" || read(t, filepath.Join(base, "mymod", "progs.dat")) != "MYMOD" {
+		t.Fatal("missing file not restored")
+	}
+	if read(t, filepath.Join(base, "mymod", "s0.sav")) != "SAVE" {
+		t.Fatal("save lost on reinstall")
 	}
 
 	// Unticked without "also delete": installs stay and are still remembered.

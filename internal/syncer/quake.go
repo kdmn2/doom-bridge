@@ -120,6 +120,14 @@ func SyncGameDir(ctx context.Context, d Deps, game string, selected []string) (*
 			res.Skipped++
 			continue
 		}
+		if hadPrior && quakeUpToDate(prior, basedir, pl) {
+			// Same release in the same place, nothing deleted: unpacking a big mod
+			// again on every sync would only cost time.
+			newPkgs[id] = prior
+			res.Synced++
+			d.logf("%s: up to date", pl.pkg.Title)
+			continue
+		}
 		d.logf("Syncing %s", pl.pkg.Title)
 		qp, err := installQuake(ctx, d, game, basedir, pl)
 		if err != nil {
@@ -293,6 +301,27 @@ func installQuake(ctx context.Context, d Deps, game, basedir string, pl *quakePl
 		Game: g, Title: pl.pkg.Title, ReleaseID: m.RootReleaseID, BaseDir: basedir, Gamedir: gd.Gamedir,
 		BaseGame: pl.base.ID, StartMap: gd.StartMap, Files: files, Dirs: dirs,
 	}, nil
+}
+
+// quakeUpToDate reports whether prior already is pl's release, installed in
+// the same base folder and gamedir for the same base game, with its marker and
+// every file it installed still there.
+func quakeUpToDate(prior state.QuakePackage, basedir string, pl *quakePlan) bool {
+	if prior.ReleaseID != pl.manifest.RootReleaseID || prior.BaseDir != basedir ||
+		prior.Gamedir != pl.gamedir.Gamedir || prior.BaseGame != pl.base.ID ||
+		prior.StartMap != pl.gamedir.StartMap || len(prior.Files) == 0 {
+		return false
+	}
+	dir := filepath.Join(basedir, prior.Gamedir)
+	if !fsutil.Exists(filepath.Join(dir, quakeinstall.Marker)) {
+		return false
+	}
+	for _, f := range prior.Files {
+		if !fsutil.Exists(filepath.Join(dir, filepath.FromSlash(f))) {
+			return false
+		}
+	}
+	return true
 }
 
 // ForGame returns the sync of a game mode, nil for a game this bridge cannot sync yet.
