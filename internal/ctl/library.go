@@ -56,7 +56,9 @@ func (c *Controller) Library(ctx context.Context) ([]LibraryCollection, error) {
 }
 
 // libraryCollections keeps each collection's released packages of the shown games. Collections
-// with none are dropped, unless they are empty on the server too and Doom is shown (as before).
+// with none are dropped, unless they are empty on the server too and their game is shown (Doom
+// when the server does not name the game, as before). When the server names the collection's
+// game, members of other games are skipped.
 func libraryCollections(cols []bmm.Collection, released map[string]string, shown []string) []LibraryCollection {
 	isShown := map[string]bool{}
 	for _, g := range shown {
@@ -67,12 +69,16 @@ func libraryCollections(cols []bmm.Collection, released map[string]string, shown
 		lc := LibraryCollection{Collection: col, Games: map[string]int{}}
 		lc.PackageIDs = nil
 		for _, id := range col.PackageIDs {
-			if f, ok := released[id]; ok && isShown[f] {
+			if f, ok := released[id]; ok && isShown[f] && (col.Family == "" || f == col.Family) {
 				lc.PackageIDs = append(lc.PackageIDs, id)
 				lc.Games[f]++
 			}
 		}
-		if len(lc.PackageIDs) == 0 && !(len(col.PackageIDs) == 0 && isShown[config.GameDoom]) {
+		home := col.Family
+		if home == "" {
+			home = config.GameDoom
+		}
+		if len(lc.PackageIDs) == 0 && !(len(col.PackageIDs) == 0 && isShown[home]) {
 			continue
 		}
 		out = append(out, lc)

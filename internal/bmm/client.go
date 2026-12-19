@@ -99,10 +99,13 @@ func (e *APIError) Error() string {
 }
 
 type Collection struct {
-	CollectionID string   `json:"collectionId"`
-	Name         string   `json:"name"`
-	Description  string   `json:"description"`
-	PackageIDs   []string `json:"packageIds"`
+	CollectionID string `json:"collectionId"`
+	// Family is the game the collection belongs to; servers before 2026-12-19 leave it out
+	// ("" = unknown, treated as Doom where a game is needed).
+	Family      string   `json:"family,omitempty"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	PackageIDs  []string `json:"packageIds"`
 }
 
 type Package struct {

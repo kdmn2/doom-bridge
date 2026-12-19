@@ -107,10 +107,18 @@ func (c *Controller) Collections(ctx context.Context) ([]bmm.Collection, error) 
 }
 
 // filterCollections keeps each collection's packages of game (by family) and drops collections
-// that only hold the other game's packages. Empty collections are listed in Doom mode only.
+// that only hold other games' packages. A collection the server files under another game is
+// dropped; an empty one is listed for its own game (Doom when the server does not say).
 func filterCollections(cols []bmm.Collection, released map[string]string, game string) []bmm.Collection {
 	out := cols[:0:0]
 	for _, col := range cols {
+		if col.Family != "" && col.Family != game {
+			continue
+		}
+		home := col.Family
+		if home == "" {
+			home = config.GameDoom
+		}
 		kept := col.PackageIDs[:0:0]
 		other := 0
 		for _, id := range col.PackageIDs {
@@ -122,7 +130,7 @@ func filterCollections(cols []bmm.Collection, released map[string]string, game s
 				other++
 			}
 		}
-		if len(kept) == 0 && (other > 0 || game != config.GameDoom) {
+		if len(kept) == 0 && (other > 0 || game != home) {
 			continue
 		}
 		col.PackageIDs = kept
